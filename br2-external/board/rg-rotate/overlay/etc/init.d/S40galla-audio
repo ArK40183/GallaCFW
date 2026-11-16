@@ -1,0 +1,17 @@
+#!/bin/sh
+# The speaker is silent until the AGDSP VBC profile is selected. If you have
+# stored a full mixer state at ROMS:/galla/asound.state it is restored too.
+case "$1" in
+  start)
+	(
+	  for i in 1 2 3 4 5 6 7 8 9 10; do
+	    [ -d /proc/asound/card0 ] && break
+	    sleep 1
+	  done
+	  [ -d /proc/asound/card0 ] || exit 0
+	  amixer -q cset name="DSP VBC Profile Select" 961216512 2>/dev/null
+	  [ -f /mnt/ROMS/galla/asound.state ] && alsactl restore -f /mnt/ROMS/galla/asound.state 2>/dev/null
+	) &
+	;;
+esac
+exit 0

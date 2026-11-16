@@ -12,7 +12,7 @@ OUT="${2:?usage: make-sdcard.sh <buildroot images dir> <out.img>}"
 DTB="${DTB:-ums512-rg-rotate.dtb}"
 UBOOT_IMG="${UBOOT_IMG:-}"
 UBOOT_MB="${UBOOT_MB:-16}"
-BOOT_MB="${BOOT_MB:-64}"
+BOOT_MB="${BOOT_MB:-256}"
 CMDLINE="${CMDLINE:-console=tty0 quiet loglevel=0 rdinit=/init}"
 
 KERNEL="$IMAGES/Image"

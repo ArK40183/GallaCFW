@@ -1,0 +1,83 @@
+#!/bin/sh
+# Mount the ROMS partition of the Galla SD card. On the very first boot the
+# card only has the uboot + boot partitions, so create ROMS in the free space
+# and format it FAT32 (so it shows up as the "ROMS" drive on a PC).
+#
+# Only ever touches the disk that carries the GPT partition named GALLA_BT, so
+# the internal eMMC can never be modified by this script.
+MNT=/mnt/ROMS
+ST=/run/galla/status
+
+partname() { sed -n "s/^PARTNAME=//p" "/sys/class/block/$1/uevent" 2>/dev/null; }
+status()   { echo "$1" > "$ST"; echo "galla-roms: $1" > /dev/kmsg 2>/dev/null; }
+
+find_disk() {
+	for p in /sys/class/block/mmcblk*p2; do
+		[ -e "$p/uevent" ] || continue
+		[ "$(partname "$(basename "$p")")" = "GALLA_BT" ] || continue
+		basename "${p%p2}"
+		return 0
+	done
+	return 1
+}
+
+setup() {
+	mkdir -p /run/galla "$MNT"
+
+	disk=""
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		disk="$(find_disk)" && break
+		sleep 1
+	done
+	[ -n "$disk" ] || { status "no-sd"; return 0; }
+	dev=/dev/$disk
+	part=${dev}p3
+	pn=${disk}p3
+	created=0
+
+	if [ -e "/sys/class/block/$pn" ]; then
+		if [ "$(partname "$pn")" != "ROMS" ]; then
+			status "error: partition 3 on the SD card is not ROMS"
+			return 0
+		fi
+	else
+		# first ever boot: grow the backup GPT to the end of the card, add ROMS
+		if ! sgdisk -e "$dev" >/run/galla/sgdisk.log 2>&1 ||
+		   ! sgdisk -n 3:0:0 -t 3:0700 -c 3:ROMS "$dev" >>/run/galla/sgdisk.log 2>&1; then
+			status "error: could not create ROMS partition"
+			return 0
+		fi
+		for i in 1 2 3 4 5 6 7 8 9 10; do
+			[ -b "$part" ] && break
+			blockdev --rereadpt "$dev" 2>/dev/null
+			sleep 1
+		done
+		[ -b "$part" ] || { status "error: ROMS partition did not appear"; return 0; }
+		if ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
+			status "error: could not format ROMS"
+			return 0
+		fi
+		created=1
+	fi
+
+	if ! mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>/run/galla/mount.log; then
+		# unformatted/corrupt ROMS partition left by an interrupted first boot
+		if [ "$created" = 0 ] && ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
+			status "error: ROMS will not mount"
+			return 0
+		fi
+		mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>>/run/galla/mount.log || {
+			status "error: ROMS will not mount"; return 0; }
+		created=1
+	fi
+
+	mkdir -p "$MNT/roms/ngp" "$MNT/roms/ngpc" \
+	         "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers"
+	[ "$created" = 1 ] && status "created" || status "ok"
+}
+
+case "$1" in
+  start) setup ;;
+  stop)  umount "$MNT" 2>/dev/null ;;
+esac
+exit 0

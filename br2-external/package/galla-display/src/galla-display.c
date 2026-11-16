@@ -1,6 +1,6 @@
 /*
- * galla-display: initialise the Galla splash on the panel, then keep the
- * RG Rotate hardware watchdogs (AP wd0 + sc2730 wd1) fed forever.
+ * galla-display: put the Galla splash on the panel and release the console so
+ * the frontend can take over the display. Exits when done.
  */
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -63,24 +63,13 @@ static int paint(void)
 	var.yoffset = 0;
 	ioctl(fd, FBIOPAN_DISPLAY, &var);
 	fprintf(stderr, "galla-display: %ux%u %ubpp ready\n", var.xres, var.yres, var.bits_per_pixel);
-	return 0;	/* fd and mapping intentionally stay open */
+	close(fd);
+	return 0;
 }
 
 int main(void)
 {
-	int wd[2];
-
-	/* feed watchdogs: nowayout resets the board within ~60s otherwise */
-	wd[0] = open("/dev/watchdog0", O_WRONLY);
-	wd[1] = open("/dev/watchdog1", O_WRONLY);
-
 	if (paint() == 0)
 		quiet_console();
-
-	for (;;) {
-		for (int i = 0; i < 2; i++)
-			if (wd[i] >= 0)
-				(void)!write(wd[i], "x", 1);
-		sleep(2);
-	}
+	return 0;
 }

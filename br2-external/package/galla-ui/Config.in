@@ -1,0 +1,7 @@
+config BR2_PACKAGE_GALLA_UI
+	bool "galla-ui"
+	select BR2_PACKAGE_SDL2
+	select BR2_PACKAGE_SDL2_TTF
+	select BR2_PACKAGE_SDL2_IMAGE
+	help
+	  Galla's game launcher frontend (SDL2/KMSDRM).

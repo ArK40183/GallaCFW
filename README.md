@@ -1,26 +1,47 @@
 # GallaOS (GallaCFW)
 
-Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618).
-Built entirely on GitHub Actions.
+Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
+a custom launcher plus RetroArch with a Neo Geo Pocket / Color core. Built entirely on
+GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
 [`beebono/rg-rotate-linux`](https://github.com/beebono/rg-rotate-linux).
 
-## What it is
+## How it boots
 
-- Buildroot 2025.02 LTS with a prebuilt Bootlin aarch64 toolchain.
-- The root filesystem is an initramfs embedded in the kernel `Image` - no rootfs partition.
-- busybox `init` runs one program, `galla-display` (`br2-external/package/galla-display`), which:
-  1. feeds `/dev/watchdog0` and `/dev/watchdog1` (the board resets after ~60 s otherwise),
-  2. initialises the panel framebuffer `/dev/fb0`,
-  3. mutes kernel printk and unbinds fbcon so nothing is drawn over the display.
+1. Kernel boots with the whole OS as an initramfs embedded in the `Image` (RAM only).
+2. `galla-watchdog` feeds the hardware watchdogs; `galla-display` puts the Galla splash on the panel.
+3. **First ever boot:** `S30galla-roms` finds the SD card (the disk whose GPT has a partition named
+   `GALLA_BT`), moves the backup GPT to the end of the card, creates partition 3 in all the free space,
+   formats it FAT32 with the label **ROMS**, and creates:
+   ```
+   ROMS:/roms/ngp
+   ROMS:/roms/ngpc
+   ROMS:/galla/{saves,states,covers}
+   ```
+   Later boots just mount it. The script never touches any disk that doesn't carry `GALLA_BT`, so the
+   internal eMMC is safe.
+4. `galla-session` starts `galla-ui`, the launcher. Picking a game starts RetroArch with the
+   Beetle NGP core; **Select + Start** quits back to the launcher.
+
+Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC.
+
+## Launcher
+
+SDL2/KMSDRM cover-flow UI. D-pad Left/Right browses, Up/Down switches ALL / NGPC / NGP, A/B/Start plays.
+It reads the gpio-keys gamepad straight from evdev. The last game played is remembered.
+Optional cover art: `ROMS:/galla/covers/<rom file name without extension>.png` (or `.jpg`); games without
+art get a generated card.
 
 ## Build
 
-Push to `main`, open a PR, or run the workflow manually (Actions -> *Build GallaOS* ->
-Run workflow; you can pick another kernel repo/ref). Push a tag like `v0.1` to also
-publish a GitHub release.
+Push to `main`, open a PR, or run the workflow manually (Actions -> *Build GallaOS* -> Run workflow;
+you can pick another kernel repo/ref). Push a tag like `v0.1` to also publish a GitHub release.
+A fresh build is slow (Mesa, RetroArch, the kernel); downloads are cached afterwards.
+
+The workflow fails with `Buildroot did not accept: <option>` if any option in
+`br2-external/configs/galla_defconfig` is not known to the Buildroot version in use.
 
 Artifacts: `Image`, `ums512-rg-rotate.dtb`, `galla-sdcard.img.gz`, `SHA256SUMS`.
 
@@ -31,15 +52,21 @@ gunzip galla-sdcard.img.gz
 sudo dd if=galla-sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-The image uses the same GPT layout as `tools/scripts/build_sdcard_debian.sh`:
-p1 = raw 16 MiB `uboot` slot, p2 = FAT32 `GALLA_BT` with `/Image`, the DTB and
-`/extlinux/extlinux.conf`. **The `uboot` slot is empty** unless you supply a U-Boot
-image (`UBOOT_IMG=... scripts/make-sdcard.sh ...`); that image needs a stock `uboot_*.img`
-wrapper from your own device dump, so it cannot be built in CI. By default it relies on
-the SPL/U-Boot already flashed on your device, which scans the SD card's extlinux config.
+GPT layout (same as `tools/scripts/build_sdcard_debian.sh`): p1 = raw 16 MiB `uboot` slot,
+p2 = 256 MiB FAT32 `GALLA_BT` (`/Image`, DTB, `/extlinux/extlinux.conf`); p3 `ROMS` is created on first boot.
+**The `uboot` slot is empty** unless you supply a U-Boot image (`UBOOT_IMG=... scripts/make-sdcard.sh ...`);
+that needs a stock `uboot_*.img` wrapper from your own dump, so CI can't build it. By default the image
+relies on the SPL/U-Boot already on your device, which scans the SD card's extlinux config.
 
-If your U-Boot expects the FAT partition at a different index, use the loose
-`Image` + DTB artifacts instead.
+## Known limits
+
+- Audio needs the AGDSP firmware (included, from your repo's initramfs overlay) and a working mixer state.
+  `S40galla-audio` sets `DSP VBC Profile Select`; for the full route, save a working state with
+  `alsactl store -f /mnt/ROMS/galla/asound.state` and it is restored on boot.
+- Graphics use Mesa panfrost with a software fallback; the Mali userspace path is untested on this kernel.
+- RetroArch button codes are the standard Linux `BTN_*` values (A=BTN_EAST, B=BTN_SOUTH, Select/Start
+  `314`/`315`, D-pad `544`-`547`); edit `br2-external/board/rg-rotate/overlay/etc/galla/retroarch.cfg`
+  if your physical layout differs.
 
 ## Local build
 

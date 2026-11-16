@@ -28,9 +28,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
 
       - name: Install host dependencies
         run: |
@@ -63,6 +68,20 @@ jobs:
             --set-str BR2_LINUX_KERNEL_CUSTOM_REPO_URL "$KERNEL_REPO" \
             --set-str BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION "$KERNEL_REF"
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" olddefconfig
+
+      - name: Verify Buildroot honoured every requested option
+        run: |
+          # Kconfig silently drops symbols it does not know; turn that into a hard error.
+          missing=0
+          while IFS= read -r line; do
+            case "$line" in BR2_*=*) ;; *) continue ;; esac
+            case "$line" in BR2_LINUX_KERNEL_CUSTOM_REPO_*) continue ;; esac
+            if ! grep -qxF -- "$line" out/.config; then
+              echo "::error::Buildroot did not accept: $line"
+              missing=1
+            fi
+          done < br2-external/configs/galla_defconfig
+          exit $missing
 
       - name: Build
         run: |
