@@ -457,7 +457,8 @@ static int text_w(const char *s, int sc, int fl)
 {
 	int n = text_len(s);
 	if (!n) return 0;
-	return n * PXF_ADV * sc - sc + ((fl & T_BOLD) ? sc : 0);
+	/* bold smears each glyph 1px right, so it also gets 1px more spacing */
+	return n * (PXF_ADV + ((fl & T_BOLD) ? 1 : 0)) * sc - sc;
 }
 
 static void draw_glyph(int g, int x, int y, int sc, Col c, int a)
@@ -477,7 +478,7 @@ static void run(const char *s, int sc, Col c, int x, int y, int bold, int a)
 		int g = glyph_of(utf8_next(&s));
 		draw_glyph(g, x, y, sc, c, a);
 		if (bold) draw_glyph(g, x + sc, y, sc, c, a);
-		x += PXF_ADV * sc;
+		x += (PXF_ADV + (bold ? 1 : 0)) * sc;
 	}
 }
 
@@ -666,7 +667,7 @@ static void draw_header(const char *title, int big)
 	text(tm, 1, K_WHITE, MARGIN, 6, T_L, 255);
 	if (title) {
 		if (big) text(title, 2, K_WHITE, LW / 2, 3, T_C | T_BOLD, 255);
-		else text(title, 1, K_WHITE, LW / 2, 6, T_C | T_BOLD, 255);
+		else text(title, 1, K_WHITE, LW / 2, 6, T_C, 255);
 	}
 	draw_battery(LW - MARGIN, 6);
 	rect(0, 19, LW, 1, K_REDM);
