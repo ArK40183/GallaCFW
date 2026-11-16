@@ -8,10 +8,17 @@ GALLA_NGP_CORE_SITE_METHOD = git
 GALLA_NGP_CORE_GIT_SUBMODULES = YES
 GALLA_NGP_CORE_LICENSE = GPL-2.0+
 
+# Do NOT pass CFLAGS/CXXFLAGS/LDFLAGS as make command-line arguments: command-line
+# variables override every "CFLAGS += ..." in the core's Makefile, which silently
+# drops its -I (libretro-common/include), -D and -fPIC flags and breaks the build
+# ("retro_inline.h: No such file or directory"). Pass them via the environment so
+# the Makefile appends to them instead. CC/CXX stay on the command line so the
+# Makefile's own compiler defaults cannot win.
 define GALLA_NGP_CORE_BUILD_CMDS
-	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) platform=unix \
-		CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" \
-		CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)"
+	$(TARGET_MAKE_ENV) \
+		CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)" \
+		$(MAKE) -C $(@D) platform=unix \
+		CC="$(TARGET_CC)" CXX="$(TARGET_CXX)"
 endef
 
 define GALLA_NGP_CORE_INSTALL_TARGET_CMDS
