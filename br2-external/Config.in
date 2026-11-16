@@ -1,3 +1,4 @@
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-display/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-ui/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-ngp-core/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/galla-retroarch/Config.in"
