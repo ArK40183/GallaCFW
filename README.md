@@ -76,11 +76,3 @@ make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external galla_def
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
 scripts/make-sdcard.sh out/images galla-sdcard.img
 ```
-
-### Additional build-hardening fix
-
-- Include `<strings.h>` explicitly in the SDL launcher for the POSIX
-  `strcasecmp()` declaration. This avoids relying on libc feature-macro or
-  transitive-header behavior when compiling with stricter toolchains.
-
-- Make the artifact assembly step fail if the configured compressed initramfs is missing, instead of silently publishing an incomplete firmware bundle.

@@ -1,6 +1,5 @@
 name: Build GallaOS
 
-# Builds are manual only. Pushing commits or tags will not start a build.
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +19,7 @@ env:
   KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
 
 permissions:
-  contents: write   # needed to attach files to a release on tag pushes
+  contents: write
 
 jobs:
   build:
@@ -60,8 +59,6 @@ jobs:
         run: |
           export BR2_DL_DIR="$PWD/dl"
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" galla_defconfig
-          # apply workflow-input overrides to the kernel source
-          # (utils/config uses sed with "/" as delimiter, which breaks on URLs)
           sed -i '/^BR2_LINUX_KERNEL_CUSTOM_REPO_URL=/d;/^BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=/d' out/.config
           {
             echo "BR2_LINUX_KERNEL_CUSTOM_REPO_URL=\"$KERNEL_REPO\""
@@ -71,7 +68,6 @@ jobs:
 
       - name: Verify Buildroot honoured every requested option
         run: |
-          # Kconfig silently drops symbols it does not know; turn that into a hard error.
           missing=0
           while IFS= read -r line; do
             case "$line" in BR2_*=*) ;; *) continue ;; esac
@@ -97,8 +93,6 @@ jobs:
           mkdir -p artifacts
           cp out/images/Image artifacts/
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
-          # The defconfig requires a compressed initramfs; fail rather than
-          # silently publishing an incomplete artifact set if it is missing.
           test -s out/images/rootfs.cpio.gz
           cp out/images/rootfs.cpio.gz artifacts/
           scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img

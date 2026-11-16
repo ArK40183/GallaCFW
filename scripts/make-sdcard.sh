@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Build a microSD image (GPT + FAT32 /extlinux boot partition) from Buildroot output.
-# Unprivileged: needs sfdisk, mkfs.vfat, mtools. No loop devices.
-#
-# Layout mirrors tools/scripts/build_sdcard_debian.sh in rg-rotate-linux:
-#   p1 "uboot"        raw, 16 MiB (filled only if UBOOT_IMG is given)
-#   p2 "GALLA_BT"  FAT32: /Image /<dtb> /extlinux/extlinux.conf
 set -euo pipefail
 
 IMAGES="${1:?usage: make-sdcard.sh <buildroot images dir> <out.img>}"
@@ -26,7 +20,6 @@ P2=$((P1 + UBOOT_MB))
 TOTAL=$((P2 + BOOT_MB + 1))
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
-# --- boot filesystem
 truncate -s "$((BOOT_MB * MiB))" "$tmp/boot.img"
 mkfs.vfat -F 32 -n GALLA_BT "$tmp/boot.img" >/dev/null
 cat > "$tmp/extlinux.conf" <<CONF
@@ -43,7 +36,6 @@ mcopy -i "$tmp/boot.img" "$KERNEL"             ::/Image
 mcopy -i "$tmp/boot.img" "$DTBFILE"            "::/$DTB"
 mcopy -i "$tmp/boot.img" "$tmp/extlinux.conf"  ::/extlinux/extlinux.conf
 
-# --- whole disk
 truncate -s "$((TOTAL * MiB))" "$OUT"
 sfdisk "$OUT" >/dev/null <<TABLE
 label: gpt

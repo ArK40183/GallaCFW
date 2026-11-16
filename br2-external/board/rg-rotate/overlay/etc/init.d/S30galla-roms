@@ -1,10 +1,4 @@
 #!/bin/sh
-# Mount the ROMS partition of the Galla SD card. On the very first boot the
-# card only has the uboot + boot partitions, so create ROMS in the free space
-# and format it FAT32 (so it shows up as the "ROMS" drive on a PC).
-#
-# Only ever touches the disk that carries the GPT partition named GALLA_BT, so
-# the internal eMMC can never be modified by this script.
 MNT=/mnt/ROMS
 ST=/run/galla/status
 
@@ -41,7 +35,6 @@ setup() {
 			return 0
 		fi
 	else
-		# first ever boot: grow the backup GPT to the end of the card, add ROMS
 		if ! sgdisk -e "$dev" >/run/galla/sgdisk.log 2>&1 ||
 		   ! sgdisk -n 3:0:0 -t 3:0700 -c 3:ROMS "$dev" >>/run/galla/sgdisk.log 2>&1; then
 			status "error: could not create ROMS partition"
@@ -61,7 +54,6 @@ setup() {
 	fi
 
 	if ! mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>/run/galla/mount.log; then
-		# unformatted/corrupt ROMS partition left by an interrupted first boot
 		if [ "$created" = 0 ] && ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
 			status "error: ROMS will not mount"
 			return 0

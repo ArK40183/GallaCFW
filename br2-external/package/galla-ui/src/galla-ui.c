@@ -1,18 +1,4 @@
-/*
- * galla-ui - the Galla launcher.
- *
- * SDL2 (KMSDRM) cover-flow browser for Neo Geo Pocket / Color games.
- * Scans ROMS:/roms/ngp and ROMS:/roms/ngpc, lets you pick a game with the
- * D-pad, then writes /run/galla/launch and exits so galla-session can start
- * RetroArch. Input is read straight from evdev (the RG Rotate's buttons are
- * gpio-keys with standard BTN_* gamepad codes), so no SDL joystick mapping
- * is needed.
- *
- *   Left/Right  browse        Up/Down  switch system tab
- *   A/B/Start   play
- *
- * Optional cover art: ROMS:/galla/covers/<rom file name without extension>.png|jpg
- */
+
 #define _GNU_SOURCE
 #include <SDL.h>
 #include <SDL_image.h>
@@ -26,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h> /* strcasecmp() */
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -49,7 +35,7 @@ typedef struct {
 	char title[160];
 	char stem[160];
 	int sys;
-	float r, g, b;           /* card tint */
+	float r, g, b;           
 	SDL_Texture *art;
 	int art_tried;
 } Game;
@@ -66,7 +52,6 @@ static int W, H;
 static SDL_Texture *tex_card, *tex_shadow, *tex_glow;
 static TTF_Font *f_small, *f_med, *f_large, *f_logo, *f_card;
 
-/* ------------------------------------------------------------------ utils */
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 
@@ -117,7 +102,6 @@ static void clean_title(const char *stem, char *out, size_t n)
 	if (!j) snprintf(out, n, "%s", stem);
 }
 
-/* ------------------------------------------------------------- rom scan */
 static int has_rom_ext(const char *name)
 {
 	static const char *ext[] = { ".ngp", ".ngc", ".ngpc", ".npc", ".zip" };
@@ -188,7 +172,6 @@ static void scan_roms(void)
 	if (ngames) qsort(games, ngames, sizeof(Game), cmp_games);
 	rebuild_view();
 
-	/* keep the same game selected after a rescan, else restore last played */
 	if (!cur[0]) read_file(LAST_FILE, cur, sizeof(cur));
 	size_t l = strlen(cur);
 	while (l && (cur[l - 1] == '\n' || cur[l - 1] == '\r')) cur[--l] = 0;
@@ -197,7 +180,6 @@ static void scan_roms(void)
 			if (!strcmp(games[view[i]].path, cur)) { sel = i; scroll_pos = (float)i; break; }
 }
 
-/* ------------------------------------------------------------ input (evdev) */
 enum { A_NONE, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_OK };
 static int evfd[16], nevfd;
 static Uint32 last_evscan;
@@ -256,7 +238,6 @@ static int poll_input(void)
 	return act;
 }
 
-/* ---------------------------------------------------------- baked textures */
 static float sdf_rrect(float px, float py, float bx, float by, float r)
 {
 	float qx = fabsf(px) - bx + r, qy = fabsf(py) - by + r;
@@ -275,16 +256,16 @@ static SDL_Texture *bake(int size, int kind)
 		for (int x = 0; x < size; x++) {
 			float fx = x + 0.5f - size / 2.f, fy = y + 0.5f - size / 2.f;
 			float a = 0, v = 255;
-			if (kind == 0) {            /* card: rounded square, vertical gradient */
+			if (kind == 0) {            
 				float d = sdf_rrect(fx, fy, size / 2.f, size / 2.f, size * 0.11f);
 				a = clampf(0.5f - d, 0, 1);
 				v = lerpf(255.f, 175.f, (float)y / size);
-			} else if (kind == 1) {     /* soft shadow */
+			} else if (kind == 1) {     
 				float d = sdf_rrect(fx, fy, size * 0.36f, size * 0.36f, size * 0.10f);
 				float k = clampf(1.f - fmaxf(d, 0.f) / (size * 0.14f), 0, 1);
 				a = k * k * 0.60f;
 				v = 0;
-			} else {                    /* glow */
+			} else {                    
 				float d = sqrtf(fx * fx + fy * fy) / (size / 2.f);
 				float k = clampf(1.f - d, 0, 1);
 				a = k * k;
@@ -298,7 +279,6 @@ static SDL_Texture *bake(int size, int kind)
 	return t;
 }
 
-/* ------------------------------------------------------------------- text */
 #define TC 256
 static struct { char key[200]; Uint32 col; int font; SDL_Texture *t; int w, h; Uint32 used; } tc[TC];
 static Uint32 tick;
@@ -345,7 +325,6 @@ static int text_w(const char *s, int font)
 	return w;
 }
 
-/* ---------------------------------------------------------------- drawing */
 static void fill_rect(float x, float y, float w, float h, float r, float g, float b, float a)
 {
 	SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
@@ -356,8 +335,7 @@ static void fill_rect(float x, float y, float w, float h, float r, float g, floa
 
 static void pill(float x, float y, float w, float h, float r, float g, float b, float a)
 {
-	/* a rounded bar made from the card texture's corner-free middle: use a
-	 * stretched card texture, which is fine for small decorative pills */
+	
 	SDL_Rect d = { (int)x, (int)y, (int)w, (int)h };
 	SDL_SetTextureColorMod(tex_card, (Uint8)(r * 255), (Uint8)(g * 255), (Uint8)(b * 255));
 	SDL_SetTextureAlphaMod(tex_card, (Uint8)(a * 255));
@@ -412,7 +390,7 @@ static void initials(const char *title, char *out)
 static void draw_card(Game *g, float cx, float cy, float size, float alpha, int selected)
 {
 	if (alpha <= 0.01f) return;
-	/* shadow */
+	
 	SDL_Rect sh = { (int)(cx - size * 0.78f), (int)(cy - size * 0.70f + size * 0.10f),
 			(int)(size * 1.56f), (int)(size * 1.56f) };
 	SDL_SetTextureColorMod(tex_shadow, 0, 0, 0);
@@ -438,11 +416,11 @@ static void draw_card(Game *g, float cx, float cy, float size, float alpha, int 
 		char ini[4];
 		SDL_Color fg = { 255, 255, 255, 255 };
 		initials(g->title, ini);
-		/* big initials; the font is sized for the selected card, so scale it */
+		
 		text_scale = size / (fminf(W, H) * 0.46f);
 		text(ini, 4, fg, cx, cy - TTF_FontHeight(f_card) * text_scale * 0.5f, 1, alpha * 0.92f);
 		text_scale = 1.f;
-		/* system badge */
+		
 		const char *tag = SYS_TAG[g->sys];
 		int tw = text_w(tag, 0) + (int)(size * 0.10f);
 		int th = TTF_FontHeight(f_small) + 4;
@@ -450,7 +428,7 @@ static void draw_card(Game *g, float cx, float cy, float size, float alpha, int 
 		text(tag, 0, fg, d.x + size * 0.06f + tw / 2, d.y + size * 0.06f + 1, 1, alpha);
 	}
 	if (selected) {
-		/* subtle highlight rim */
+		
 		SDL_Rect r = { d.x - 3, d.y - 3, d.w + 6, d.h + 6 };
 		SDL_SetTextureColorMod(tex_card, 255, 255, 255);
 		SDL_SetTextureAlphaMod(tex_card, (Uint8)(alpha * 60));
@@ -464,13 +442,12 @@ static int cmp_desc_f(const void *a, const void *b)
 	return x < y ? 1 : x > y ? -1 : 0;
 }
 
-/* ------------------------------------------------------------------- main */
 static float bg_t[3] = { 0.10f, 0.10f, 0.14f }, bg_b[3] = { 0.03f, 0.03f, 0.06f };
 static float accent[3] = { 0.55f, 0.80f, 1.0f };
 
 static void draw_frame(float dt, float t, float fade)
 {
-	/* ---- target colours from the selected game */
+	
 	float tt[3] = { 0.10f, 0.10f, 0.14f }, tb[3] = { 0.03f, 0.03f, 0.06f }, ta[3] = { 0.55f, 0.80f, 1.0f };
 	if (nview) {
 		Game *g = &games[view[sel]];
@@ -486,7 +463,6 @@ static void draw_frame(float dt, float t, float fade)
 	}
 	gradient_bg(bg_t[0], bg_t[1], bg_t[2], bg_b[0], bg_b[1], bg_b[2]);
 
-	/* ---- drifting glow blobs */
 	for (int i = 0; i < 3; i++) {
 		float sz = H * (0.9f + 0.25f * i);
 		float gx = W * (0.5f + 0.38f * sinf(t * (0.13f + 0.05f * i) + i * 2.1f));
@@ -502,7 +478,6 @@ static void draw_frame(float dt, float t, float fade)
 	SDL_Color dark = { 15, 15, 25, 255 };
 	SDL_Color acc = { (Uint8)(accent[0] * 255), (Uint8)(accent[1] * 255), (Uint8)(accent[2] * 255), 255 };
 
-	/* ---- header: wordmark + tabs */
 	text("G A L L A", 3, acc, W * 0.06f, H * 0.035f, 0, 1.f);
 	{
 		float x = W - W * 0.06f;
@@ -540,7 +515,7 @@ static void draw_frame(float dt, float t, float fade)
 			text(".ngp  .ngc  .ngpc  .zip", 0, dim, W / 2.f, H * 0.62f, 1, pulse);
 		}
 	} else {
-		/* ---- carousel */
+		
 		float order[64][2];
 		int cnt = 0;
 		for (int i = 0; i < nview && cnt < 64; i++) {
@@ -561,7 +536,6 @@ static void draw_frame(float dt, float t, float fade)
 			draw_card(&games[view[i]], x, cy - lift, base * clampf(sc, 0.3f, 1.f), al, ad < 0.5f);
 		}
 
-		/* ---- selected title */
 		Game *g = &games[view[sel]];
 		float ta2 = 1.f - clampf(fabsf((float)sel - scroll_pos) * 2.f, 0, 1);
 		int tf = text_w(g->title, 2) > W * 0.9f ? 1 : 2;
@@ -571,7 +545,6 @@ static void draw_frame(float dt, float t, float fade)
 		text(sub, 0, dim, W / 2.f, H * 0.72f + TTF_FontHeight(font_by_id(tf)) + H * 0.01f, 1, ta2 * 0.9f);
 	}
 
-	/* ---- footer hints */
 	{
 		float y = H - TTF_FontHeight(f_small) - H * 0.03f;
 		pill(W * 0.06f, y - H * 0.012f, W * 0.88f, TTF_FontHeight(f_small) + H * 0.024f, 0.f, 0.f, 0.f, 0.28f);
@@ -666,7 +639,7 @@ int main(void)
 		}
 
 		scroll_pos += ((float)sel - scroll_pos) * (1.f - expf(-dt * 11.f));
-		if (fade > 0.f && !launching) fade = fmaxf(0.f, fade - dt * 3.f);   /* fade in */
+		if (fade > 0.f && !launching) fade = fmaxf(0.f, fade - dt * 3.f);   
 		if (launching) {
 			fade += dt * 4.f;
 			if (fade >= 1.f) { launch(&games[view[sel]]); break; }

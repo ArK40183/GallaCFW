@@ -1,7 +1,4 @@
-/*
- * galla-display: put the Galla splash on the panel and release the console so
- * the frontend can take over the display. Exits when done.
- */
+
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <stdio.h>
@@ -16,11 +13,9 @@ static void quiet_console(void)
 {
 	int fd;
 
-	/* no kernel messages on the panel */
 	fd = open("/proc/sys/kernel/printk", O_WRONLY);
 	if (fd >= 0) { (void)!write(fd, "0 0 0 0\n", 8); close(fd); }
 
-	/* detach fbcon so it cannot draw a cursor/text over the display */
 	for (int i = 0; i < 4; i++) {
 		char p[64];
 		snprintf(p, sizeof(p), "/sys/class/vtconsole/vtcon%d/bind", i);
@@ -36,7 +31,7 @@ static int paint(void)
 	void *map;
 	int fd = -1;
 
-	for (int i = 0; i < 100 && fd < 0; i++) {	/* wait up to ~20s for DRM */
+	for (int i = 0; i < 100 && fd < 0; i++) {	
 		fd = open("/dev/fb0", O_RDWR);
 		if (fd < 0)
 			usleep(200000);

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Supervisor: run the Galla launcher; when it writes a launch request, run
-# RetroArch with that game, then come back to the launcher.
 export SDL_VIDEODRIVER=kmsdrm
 export HOME=/root
 mkdir -p /run/galla /root
@@ -16,6 +14,6 @@ while :; do
 			-L /usr/lib/libretro/mednafen_ngp_libretro.so "$rom" \
 			>/run/galla/retroarch.log 2>&1
 	elif [ "$rc" != 0 ]; then
-		sleep 3		# launcher failed to start; avoid a tight respawn loop
+		sleep 3
 	fi
 done
