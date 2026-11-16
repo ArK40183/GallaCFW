@@ -64,7 +64,7 @@ setup() {
 	fi
 
 	mkdir -p "$MNT/roms/ngp" "$MNT/roms/ngpc" \
-	         "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers"
+	         "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 

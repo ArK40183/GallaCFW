@@ -29,10 +29,22 @@ Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC
 
 ## Launcher
 
-SDL2/KMSDRM cover-flow UI. D-pad Left/Right browses, Up/Down switches ALL / NGPC / NGP, A/B/Start plays.
-It reads the gpio-keys gamepad straight from evdev. The last game played is remembered.
-Optional cover art: `ROMS:/galla/covers/<rom file name without extension>.png` (or `.jpg`); games without
-art get a generated card.
+MustardOS-style frontend in red and black (SDL2/KMSDRM, gamepad read straight from evdev).
+Main menu is a 4x2 tile grid with the selected name in a bar underneath:
+
+| Tile | Opens |
+| --- | --- |
+| Explore Content | All Games / Neo Geo Pocket Color / Neo Geo Pocket, with cover preview |
+| Collection | your favourites (press **X** on any game to add/remove) |
+| History | recently played games |
+| Applications | `ROMS:/galla/apps/*.sh` launcher scripts |
+| Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, Credits, Reload Frontend, Third Party |
+| Configuration | General Settings, Customisation, Connectivity, Cores, Power, Storage, Backup (**pages are empty placeholders for now**) |
+| Reboot / Shutdown | confirmation dialog, then reboot / power off |
+
+Controls: D-pad moves, **A** selects, **B** goes back, **X** toggles favourite. In a game, **Select + Start** returns to the launcher.
+Optional cover art: `ROMS:/galla/covers/<rom file name without extension>.png` (or `.jpg`); games without art get a generated card.
+Favourites, history and play counts live in `ROMS:/galla/{favourites,history,activity}`.
 
 ## Build
 

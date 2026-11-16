@@ -10,6 +10,10 @@ while :; do
 
 	if [ -s /run/galla/launch ]; then
 		{ read -r sys; read -r rom; } < /run/galla/launch
+		if [ "$sys" = "app" ]; then
+			sh "$rom" >/run/galla/app.log 2>&1
+			continue
+		fi
 		retroarch --config /etc/galla/retroarch.cfg \
 			-L /usr/lib/libretro/mednafen_ngp_libretro.so "$rom" \
 			>/run/galla/retroarch.log 2>&1
