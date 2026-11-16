@@ -82,3 +82,5 @@ scripts/make-sdcard.sh out/images galla-sdcard.img
 - Include `<strings.h>` explicitly in the SDL launcher for the POSIX
   `strcasecmp()` declaration. This avoids relying on libc feature-macro or
   transitive-header behavior when compiling with stricter toolchains.
+
+- Make the artifact assembly step fail if the configured compressed initramfs is missing, instead of silently publishing an incomplete firmware bundle.
