@@ -1,6 +1,6 @@
-# Neo Geo Pocket / Color libretro core (Mednafen NGP). Tracks master; set a
-# commit here to pin it.
-GALLA_NGP_CORE_VERSION = master
+# Neo Geo Pocket / Color libretro core (Mednafen NGP), pinned to a commit.
+# Buildroot's git downloader needs a commit or tag, not a branch name.
+GALLA_NGP_CORE_VERSION = a50d5ac288a81f2104ddf43195a4efdd15c72227
 # Fetched with git (not the GitHub tarball) because libretro-common is a
 # git submodule, and tarballs do not include submodules.
 GALLA_NGP_CORE_SITE = https://github.com/libretro/beetle-ngp-libretro.git
