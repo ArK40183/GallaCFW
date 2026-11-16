@@ -29,8 +29,18 @@ Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC
 
 ## Launcher
 
-MustardOS-style frontend in red and black (SDL2/KMSDRM, gamepad read straight from evdev).
-Main menu is a 4x2 tile grid with the selected name in a bar underneath:
+Pixel-art, MustardOS-style frontend in red and black (SDL2/KMSDRM, gamepad read straight from evdev),
+laid out for the RG Rotate's **1:1 720x720 screen**.
+
+The whole UI is drawn on a fixed **240x240 logical canvas** that SDL scales by an exact integer
+(3x on the Rotate) with nearest-neighbour filtering, so every UI pixel is a crisp 3x3 block, nothing is
+ever stretched, and the layout is square. On any other output size the canvas is still integer-scaled and
+centred with black borders. The font (5x7 bitmap, monospaced) and the icons (16x16) are compiled into the
+binary; there are no TTF files and no SDL2_ttf. Cover art is shrunk to an 80x80 slot when loaded, so it
+shows as chunky pixels as well.
+
+Main menu is a 4x2 grid of square tiles with the selected name in a bar underneath and a one-line summary
+below that:
 
 | Tile | Opens |
 | --- | --- |
@@ -42,9 +52,28 @@ Main menu is a 4x2 tile grid with the selected name in a bar underneath:
 | Configuration | General Settings, Customisation, Connectivity, Cores, Power, Storage, Backup (**pages are empty placeholders for now**) |
 | Reboot / Shutdown | confirmation dialog, then reboot / power off |
 
+Game lists keep the list on the left and a cover panel (cover, wrapped title, system, play count) on the
+right; long titles scroll in the selected row.
+
 Controls: D-pad moves, **A** selects, **B** goes back, **X** toggles favourite. In a game, **Select + Start** returns to the launcher.
 Optional cover art: `ROMS:/galla/covers/<rom file name without extension>.png` (or `.jpg`); games without art get a generated card.
 Favourites, history and play counts live in `ROMS:/galla/{favourites,history,activity}`.
+
+### Editing the font and icons
+
+The glyphs and icons are defined in `br2-external/package/galla-ui/tools/gen-pixel-assets.py`, which
+writes `src/galla-pixel.h` (checked in). After changing the art:
+
+```bash
+python3 br2-external/package/galla-ui/tools/gen-pixel-assets.py \
+    br2-external/package/galla-ui/src/galla-pixel.h preview.png   # preview needs Pillow
+```
+
+### Previewing the screens on a PC
+
+`br2-external/package/galla-ui/tests/run.sh <outdir>` compiles the launcher against a tiny software
+stand-in for SDL and writes a 720x720 PNG of every screen (needs gcc, plus Pillow for the PNGs). It does
+not need SDL installed and does not touch the device build.
 
 ## Build
 
