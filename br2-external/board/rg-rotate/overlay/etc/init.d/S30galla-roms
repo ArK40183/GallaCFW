@@ -8,7 +8,7 @@ status()   { echo "$1" > "$ST"; echo "galla-roms: $1" > /dev/kmsg 2>/dev/null; }
 find_disk() {
 	for p in /sys/class/block/mmcblk*p2; do
 		[ -e "$p/uevent" ] || continue
-		[ "$(partname "$(basename "$p")")" = "GALLA_BT" ] || continue
+		[ "$(partname "$(basename "$p")")" = "GALLA" ] || continue
 		basename "${p%p2}"
 		return 0
 	done

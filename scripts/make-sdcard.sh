@@ -21,7 +21,7 @@ TOTAL=$((P2 + BOOT_MB + 1))
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
 truncate -s "$((BOOT_MB * MiB))" "$tmp/boot.img"
-mkfs.vfat -F 32 -n GALLA_BT "$tmp/boot.img" >/dev/null
+mkfs.vfat -F 32 -n GALLA "$tmp/boot.img" >/dev/null
 cat > "$tmp/extlinux.conf" <<CONF
 DEFAULT linux
 TIMEOUT 0
@@ -42,7 +42,7 @@ label: gpt
 unit: sectors
 sector-size: 512
 start=$((P1 * MiB / 512)), size=$((UBOOT_MB * MiB / 512)), type=21686148-6449-6E6F-744E-656564454649, name="uboot"
-start=$((P2 * MiB / 512)), size=$((BOOT_MB * MiB / 512)),  type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="GALLA_BT"
+start=$((P2 * MiB / 512)), size=$((BOOT_MB * MiB / 512)),  type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="GALLA", bootable
 TABLE
 if [ -n "$UBOOT_IMG" ]; then
   [ "$(stat -c %s "$UBOOT_IMG")" -le $((UBOOT_MB * MiB)) ] || { echo "UBOOT_IMG too large" >&2; exit 1; }
