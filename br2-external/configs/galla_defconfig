@@ -51,6 +51,7 @@ BR2_PACKAGE_LIBDRM=y
 
 # --- SDL2 for the launcher
 BR2_PACKAGE_SDL2=y
+BR2_PACKAGE_SDL2_OPENGLES=y
 BR2_PACKAGE_SDL2_KMSDRM=y
 BR2_PACKAGE_SDL2_IMAGE=y
 # sdl2_image has no PNG/JPEG options; it enables them when the libs are present
