@@ -95,7 +95,7 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
           test -s out/images/rootfs.cpio.gz
           cp out/images/rootfs.cpio.gz artifacts/
-          scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
+          bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
           gzip -9 artifacts/galla-sdcard.img
           (cd artifacts && sha256sum * > SHA256SUMS)
           ls -lh artifacts
