@@ -18,8 +18,19 @@ GALLA_RETROARCH_EGL_FLAGS = -DEGL_NO_X11 -DMESA_EGL_NO_X11_HEADERS
 GALLA_RETROARCH_CPPFLAGS = -I$(STAGING_DIR)/usr/include
 GALLA_RETROARCH_LDFLAGS = -L$(STAGING_DIR)/usr/lib -L$(STAGING_DIR)/lib
 
-# RetroArch ships a hand-written ./configure, not autotools. On failure, dump
-# config.log so CI shows the actual target compiler error.
+# RetroArch's configure/qb scripts hardcode host search paths such as
+# -L/usr/lib64 and -I/usr/include. Buildroot's cross-compiler wrapper treats
+# those as fatal ("unsafe header/library path used in cross-compilation"), which
+# makes every qb header/lib probe fail (e.g. "EGL/eglext.h ... no").
+# Strip them; the sysroot paths are passed explicitly via CPPFLAGS/LDFLAGS.
+define GALLA_RETROARCH_STRIP_HOST_PATHS
+	for f in $(@D)/configure $(@D)/qb/*.sh; do \
+		[ -f "$$f" ] || continue; \
+		sed -i -E 's#-[LI]/usr/(local/)?(lib64|lib|include)[^[:space:]"'"'"')]*##g; s#/usr/lib64##g' "$$f"; \
+	done
+endef
+GALLA_RETROARCH_PRE_CONFIGURE_HOOKS += GALLA_RETROARCH_STRIP_HOST_PATHS
+
 define GALLA_RETROARCH_CONFIGURE_CMDS
 	cd $(@D) && $(TARGET_CONFIGURE_OPTS) \
 		$(GALLA_RETROARCH_PKG_CONFIG_ENV) \
