@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_GALLA_PATH/package/galla-display/Config.in"

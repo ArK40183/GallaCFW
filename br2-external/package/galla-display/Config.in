@@ -1,0 +1,4 @@
+config BR2_PACKAGE_GALLA_DISPLAY
+	bool "galla-display"
+	help
+	  Brings up the Galla splash and feeds the RG Rotate hardware watchdogs.

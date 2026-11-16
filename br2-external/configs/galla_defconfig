@@ -1,0 +1,36 @@
+# GallaOS for the Anbernic RG Rotate (Unisoc UMS512 / T618)
+BR2_aarch64=y
+BR2_cortex_a55=y
+
+# Prebuilt toolchain keeps CI fast (no toolchain build)
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+
+BR2_TARGET_GENERIC_HOSTNAME="galla"
+BR2_TARGET_GENERIC_ISSUE="GallaOS"
+# no getty/login on this image
+# BR2_TARGET_GENERIC_GETTY is not set
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate/overlay"
+
+# Kernel: beebono mainline-sprd fork, branch rg-rotate
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_GIT=y
+BR2_LINUX_KERNEL_CUSTOM_REPO_URL="https://github.com/beebono/linux-mainline-sprd.git"
+BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="rg-rotate"
+BR2_LINUX_KERNEL_USE_DEFCONFIG=y
+BR2_LINUX_KERNEL_DEFCONFIG="ums512"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate/linux.fragment"
+BR2_LINUX_KERNEL_IMAGE=y
+BR2_LINUX_KERNEL_DTS_SUPPORT=y
+BR2_LINUX_KERNEL_INTREE_DTS_NAME="sprd/ums512-rg-rotate"
+BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
+BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
+
+# Userspace
+BR2_PACKAGE_GALLA_DISPLAY=y
+
+# Whole OS lives in RAM, embedded in the kernel Image
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_CPIO_GZIP=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+# BR2_TARGET_ROOTFS_TAR is not set
