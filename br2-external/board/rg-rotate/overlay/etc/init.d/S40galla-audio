@@ -1,6 +1,4 @@
 #!/bin/sh
-# The speaker is silent until the AGDSP VBC profile is selected. If you have
-# stored a full mixer state at ROMS:/galla/asound.state it is restored too.
 case "$1" in
   start)
 	(

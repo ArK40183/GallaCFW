@@ -1,5 +1,4 @@
-/* galla-watchdog: feed the RG Rotate hardware watchdogs (AP wd0 + sc2730 wd1).
- * The board resets ~60s after boot if these are not fed (nowayout). */
+
 #include <fcntl.h>
 #include <unistd.h>
 
