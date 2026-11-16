@@ -1,10 +1,7 @@
 name: Build GallaOS
 
+# Builds are manual only. Pushing commits or tags will not start a build.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
   workflow_dispatch:
     inputs:
       kernel_repo:
