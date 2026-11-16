@@ -64,9 +64,12 @@ jobs:
           export BR2_DL_DIR="$PWD/dl"
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" galla_defconfig
           # apply workflow-input overrides to the kernel source
-          buildroot/utils/config --file out/.config \
-            --set-str BR2_LINUX_KERNEL_CUSTOM_REPO_URL "$KERNEL_REPO" \
-            --set-str BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION "$KERNEL_REF"
+          # (utils/config uses sed with "/" as delimiter, which breaks on URLs)
+          sed -i '/^BR2_LINUX_KERNEL_CUSTOM_REPO_URL=/d;/^BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=/d' out/.config
+          {
+            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_URL=\"$KERNEL_REPO\""
+            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=\"$KERNEL_REF\""
+          } >> out/.config
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" olddefconfig
 
       - name: Verify Buildroot honoured every requested option
@@ -78,6 +81,10 @@ jobs:
             case "$line" in BR2_LINUX_KERNEL_CUSTOM_REPO_*) continue ;; esac
             if ! grep -qxF -- "$line" out/.config; then
               echo "::error::Buildroot did not accept: $line"
+              sym="${line%%=*}"
+              grep -n -- "$sym" out/.config || true
+              f="buildroot/package/$(echo "${sym#BR2_PACKAGE_}" | tr 'A-Z_' 'a-z-' | sed 's/-.*//')/Config.in"
+              [ -f "$f" ] && grep -n -B1 -A14 "config $sym\$" "$f" || true
               missing=1
             fi
           done < br2-external/configs/galla_defconfig
