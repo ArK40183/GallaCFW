@@ -5,14 +5,33 @@ ST=/run/galla/status
 partname() { sed -n "s/^PARTNAME=//p" "/sys/class/block/$1/uevent" 2>/dev/null; }
 status()   { echo "$1" > "$ST"; echo "galla-roms: $1" > /dev/kmsg 2>/dev/null; }
 
+# Disk (e.g. mmcblk1) that has a partition named GALLA, at any partition number.
 find_disk() {
-	for p in /sys/class/block/mmcblk*p2; do
+	for p in /sys/class/block/mmcblk*p[0-9]*; do
 		[ -e "$p/uevent" ] || continue
 		[ "$(partname "$(basename "$p")")" = "GALLA" ] || continue
-		basename "${p%p2}"
+		basename "${p%p[0-9]*}"
 		return 0
 	done
 	return 1
+}
+
+# Partition name (e.g. mmcblk1p3) of the partition labelled ROMS on $1, if any.
+find_roms() {
+	for p in /sys/class/block/$1p[0-9]*; do
+		[ -e "$p/uevent" ] || continue
+		[ "$(partname "$(basename "$p")")" = "ROMS" ] || continue
+		basename "$p"
+		return 0
+	done
+	return 1
+}
+
+# Lowest partition number on $1 that is not in use.
+free_partnum() {
+	n=1
+	while [ -e "/sys/class/block/$1p$n" ]; do n=$((n + 1)); done
+	echo "$n"
 }
 
 setup() {
@@ -25,18 +44,16 @@ setup() {
 	done
 	[ -n "$disk" ] || { status "no-sd"; return 0; }
 	dev=/dev/$disk
-	part=${dev}p3
-	pn=${disk}p3
 	created=0
 
-	if [ -e "/sys/class/block/$pn" ]; then
-		if [ "$(partname "$pn")" != "ROMS" ]; then
-			status "error: partition 3 on the SD card is not ROMS"
-			return 0
-		fi
+	if pn="$(find_roms "$disk")"; then
+		part=/dev/$pn
 	else
+		num="$(free_partnum "$disk")"
+		pn=${disk}p$num
+		part=/dev/$pn
 		if ! sgdisk -e "$dev" >/run/galla/sgdisk.log 2>&1 ||
-		   ! sgdisk -n 3:0:0 -t 3:0700 -c 3:ROMS "$dev" >>/run/galla/sgdisk.log 2>&1; then
+		   ! sgdisk -n "$num:0:0" -t "$num:0700" -c "$num:ROMS" "$dev" >>/run/galla/sgdisk.log 2>&1; then
 			status "error: could not create ROMS partition"
 			return 0
 		fi

@@ -13,7 +13,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 1. Kernel boots with the whole OS as an initramfs embedded in the `Image` (RAM only).
 2. `galla-watchdog` feeds the hardware watchdogs; `galla-display` puts the Galla splash on the panel.
 3. **First ever boot:** `S30galla-roms` finds the SD card (the disk whose GPT has a partition named
-   `GALLA`), moves the backup GPT to the end of the card, creates partition 3 in all the free space,
+   `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
    ```
    ROMS:/roms/ngp
@@ -93,11 +93,15 @@ gunzip galla-sdcard.img.gz
 sudo dd if=galla-sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-GPT layout (same as `tools/scripts/build_sdcard_debian.sh`): p1 = raw 16 MiB `uboot` slot,
-p2 = 256 MiB FAT32 `GALLA`, flagged bootable (`/Image`, DTB, `/extlinux/extlinux.conf`); p3 `ROMS` is created on first boot.
-**The `uboot` slot is empty** unless you supply a U-Boot image (`UBOOT_IMG=... scripts/make-sdcard.sh ...`);
-that needs a stock `uboot_*.img` wrapper from your own dump, so CI can't build it. By default the image
-relies on the SPL/U-Boot already on your device, which scans the SD card's extlinux config.
+GPT layout: p1 = 256 MiB FAT32 `GALLA` (type "basic data" so Windows shows it), flagged bootable
+(`/Image`, DTB, `/extlinux/extlinux.conf`); `ROMS` is created in the free space on first boot.
+
+**No `uboot` partition by default.** The device's SPL looks for a GPT partition named `uboot` on the
+SD card *before* it uses the internal U-Boot. An empty one makes the device hang with no sign of life
+until the card is removed, so the partition is only created when you pass a real image
+(`UBOOT_IMG=... scripts/make-sdcard.sh ...`, needs a stock `uboot_*.img` wrapper from your own dump; then
+`uboot` is p1 and `GALLA` is p2). Without it the image relies on the U-Boot already on your device,
+which scans the SD card's extlinux config.
 
 ## Known limits
 
