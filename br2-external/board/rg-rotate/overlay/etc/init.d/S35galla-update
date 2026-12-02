@@ -1,0 +1,154 @@
+#!/bin/sh
+# Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
+#
+# update.tar (made by CI / scripts/make-update.sh) holds exactly:
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS
+# It replaces the kernel+initramfs ("Image") and the DTB on the GALLA boot
+# partition. The tar is validated first and the boot files are swapped in with
+# copy-then-rename, so a bad tar or a failed copy leaves the old system intact.
+# The tar is always removed (applied) or renamed to update.tar.failed (rejected),
+# so a bad update can never boot-loop. Log: ROMS:/update/update.log
+
+ROMS=/mnt/ROMS
+BOOT=/mnt/GALLA
+UPD=$ROMS/update
+TAR=$UPD/update.tar
+STAGE=$UPD/.staging
+LOG=$UPD/update.log
+DTB=ums512-rg-rotate.dtb
+MIN_BATT=25
+WD=""
+
+log() {
+	echo "$(date '+%F %T' 2>/dev/null) $*" >> "$LOG" 2>/dev/null
+	echo "galla-update: $*" > /dev/kmsg 2>/dev/null
+	echo "update: $*" > /run/galla/status 2>/dev/null
+}
+
+bar() { /usr/bin/galla-display bar "$1" >/dev/null 2>&1; }
+
+partname() { sed -n "s/^PARTNAME=//p" "/sys/class/block/$1/uevent" 2>/dev/null; }
+
+find_part() {
+	for p in /sys/class/block/mmcblk*p[0-9]*; do
+		[ -e "$p/uevent" ] || continue
+		[ "$(partname "$(basename "$p")")" = "$1" ] || continue
+		basename "$p"
+		return 0
+	done
+	return 1
+}
+
+cleanup() {
+	rm -rf "$STAGE"
+	umount "$BOOT" 2>/dev/null
+	[ -n "$WD" ] && kill "$WD" 2>/dev/null
+	WD=""
+}
+
+# rejected update: park the tar so we don't retry it, then boot normally
+fail() {
+	log "FAILED: $*"
+	rm -f "$TAR.failed"
+	mv -f "$TAR" "$TAR.failed" 2>/dev/null
+	bar fail
+	cleanup
+	sync
+	exit 0
+}
+
+batt_ok() {
+	for b in /sys/class/power_supply/*; do
+		[ "$(cat "$b/type" 2>/dev/null)" = "Battery" ] || continue
+		[ "$(cat "$b/status" 2>/dev/null)" = "Charging" ] && return 0
+		cap="$(cat "$b/capacity" 2>/dev/null)"
+		[ -n "$cap" ] && [ "$cap" -lt "$MIN_BATT" ] && return 1
+	done
+	return 0
+}
+
+sum_of() { sha256sum < "$1" | cut -d' ' -f1; }
+
+run() {
+	mountpoint -q "$ROMS" || exit 0
+	mkdir -p "$UPD"
+	[ -f "$TAR" ] || { rm -rf "$STAGE"; exit 0; }
+
+	# keep the hardware watchdogs fed: rcS runs before init's respawn of galla-watchdog
+	/usr/bin/galla-watchdog & WD=$!
+
+	: > "$LOG"
+	log "found update.tar ($(wc -c < "$TAR") bytes), running $(cat /etc/galla-release 2>/dev/null)"
+	bar 2
+
+	# a half-charged battery dying mid-write is the only way to really break this; wait it out
+	if ! batt_ok; then
+		log "SKIPPED: battery below ${MIN_BATT}% and not charging; plug in and reboot"
+		bar fail
+		cleanup
+		exit 0
+	fi
+
+	# only the four expected regular files, nothing that could escape the staging dir
+	tar -tvf "$TAR" > "$UPD/.list" 2>/dev/null || fail "not a readable tar"
+	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
+	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
+	rm -f "$UPD/.list"
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	for f in Image "$DTB" SHA256SUMS; do
+		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
+	done
+	rm -f "$UPD/.names"
+	bar 8
+
+	rm -rf "$STAGE"; mkdir -p "$STAGE"
+	tar -xf "$TAR" -C "$STAGE" || fail "could not extract tar (SD card full?)"
+	bar 30
+
+	( cd "$STAGE" && sha256sum -c SHA256SUMS >/dev/null 2>&1 ) || fail "checksum mismatch, tar is corrupt"
+	grep -q ' Image$' "$STAGE/SHA256SUMS" && grep -q " $DTB\$" "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover Image and DTB"
+	dd if="$STAGE/Image" bs=1 skip=56 count=4 2>/dev/null | grep -q '^ARMd$' || fail "Image is not an arm64 kernel"
+	[ -s "$STAGE/$DTB" ] || fail "DTB is empty"
+	bar 40
+
+	pn="$(find_part GALLA)" || fail "boot partition (GALLA) not found"
+	mkdir -p "$BOOT"
+	mount -t vfat -o noatime,flush,utf8,shortname=mixed "/dev/$pn" "$BOOT" 2>>"$LOG" || fail "cannot mount boot partition"
+
+	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB")) / 1024 + 2048 ))
+	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
+	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
+
+	# 1) write new files next to the old ones, 2) prove they landed on the card, 3) rename over
+	cp "$STAGE/$DTB" "$BOOT/$DTB.new" || fail "copy of DTB failed"
+	bar 50
+	cp "$STAGE/Image" "$BOOT/Image.new" || { rm -f "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "copy of Image failed"; }
+	bar 75
+	sync
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+	if [ "$(sum_of "$BOOT/Image.new")" != "$(sum_of "$STAGE/Image")" ] ||
+	   [ "$(sum_of "$BOOT/$DTB.new")" != "$(sum_of "$STAGE/$DTB")" ]; then
+		rm -f "$BOOT/Image.new" "$BOOT/$DTB.new"
+		fail "verification of written files failed"
+	fi
+	bar 92
+
+	mv -f "$BOOT/$DTB.new" "$BOOT/$DTB" && sync &&
+	mv -f "$BOOT/Image.new" "$BOOT/Image" && sync || fail "could not put new files in place"
+
+	new="$(cat "$STAGE/VERSION" 2>/dev/null)"
+	rm -f "$TAR"
+	log "OK: installed ${new:-unknown version}, rebooting"
+	bar 100
+	cleanup
+	sync
+	sleep 1
+	reboot -f
+	sleep 30
+	exit 0
+}
+
+case "$1" in
+  start) run ;;
+esac
+exit 0
