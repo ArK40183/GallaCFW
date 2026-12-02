@@ -1,8 +1,6 @@
 # GallaOS (GallaCFW)
 
-Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance Sega (Genesis Plus GX) and WonderSwan / Color cores. Built entirely on
-GitHub Actions.
+Galla CFW is a minimal Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618)
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
@@ -19,6 +17,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    formats it FAT32 with the label **ROMS**, and creates:
    ```
    ROMS:/roms/{ngp,ngpc,gb,gbc,gba,md,sms,gg,sg,segacd,wsc,ws}     (one folder per system in cores.conf)
+   ROMS:/bios                                                      (BIOS / boot ROMs, see BIOS files)
    ROMS:/galla/{saves,states,covers,apps}
    ROMS:/update
    ```
@@ -59,8 +58,8 @@ set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `c
 
 ### BIOS files
 
-GallaOS does not ship any BIOS or boot ROMs; copy the ones you own into `ROMS:/galla/system/` (RetroArch's system
-directory; names are not case-sensitive on the FAT card). `board/rg-rotate/overlay/etc/galla/bios.conf` lists what each
+GallaOS does not ship any BIOS or boot ROMs; copy the ones you own into `ROMS:/bios/` (next to `ROMS:/roms/`; it is RetroArch's system
+directory and is created on first boot, and files an older build kept in `galla/system` are moved there; names are not case-sensitive on the FAT card). `board/rg-rotate/overlay/etc/galla/bios.conf` lists what each
 system uses (`rom folder | file | need | description`):
 
 | System | File(s) | Need |

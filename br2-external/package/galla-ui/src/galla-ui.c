@@ -135,11 +135,11 @@ static int sys_index(const char *dir)
 
 /* BIOS map (BIOS_CONF, see board/.../etc/galla/bios.conf):  dir|file|need|description
  * need: req = must exist, any = at least one of the "any" files of that system, opt = optional.
- * Files are looked up in RetroArch's system directory, ROMS:/galla/system. */
+ * Files are looked up in RetroArch's system directory, ROMS:/bios. */
 #ifndef BIOS_CONF
 #define BIOS_CONF "/etc/galla/bios.conf"
 #endif
-#define BIOS_DIR  GALLA_DIR "/system"
+#define BIOS_DIR  ROMS_ROOT "/bios"
 #define MAXBIOS   48
 
 typedef struct {
@@ -222,7 +222,7 @@ static int bios_blocked(const char *dir)
 	snprintf(notice[1], sizeof(notice[1]), "%.28s", si >= 0 ? systems[si].name : dir);
 	if (nmiss > 1) snprintf(notice[2], sizeof(notice[2]), "%.18s (+%d more)", first, nmiss - 1);
 	else snprintf(notice[2], sizeof(notice[2]), "%.28s", first);
-	snprintf(notice[3], sizeof(notice[3]), "Copy it to galla/system");
+	snprintf(notice[3], sizeof(notice[3]), "Copy it to the bios folder");
 	return 1;
 }
 
