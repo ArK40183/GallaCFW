@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/fb.h>
 #include <linux/input.h>
 #include <math.h>
 #include <stdio.h>
@@ -28,6 +29,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -353,6 +355,20 @@ static SDL_Window *win;
 static SDL_Renderer *ren;
 static int OW, OH, UI_SCALE = 1;       /* real output size, integer scale of the logical canvas */
 static int have_vsync;
+
+/* The whole UI is drawn by SDL's *software* renderer into a 240x240 surface
+ * (canvas). That is ~58k pixels per frame, trivial for the CPU, and it keeps
+ * Mesa/GL out of the menu entirely (without LLVM, Mesa's fallback is softpipe,
+ * which crawls at 720x720). The finished canvas is then integer-upscaled
+ * straight into /dev/fb0. If fbdev is unusable we fall back to showing the
+ * canvas through one SDL texture + one textured quad per frame. */
+static SDL_Surface *canvas;
+static int fb_fd = -1, fb_stride, fb_xoff, fb_yoff;
+static Uint8 *fb_map;
+static size_t fb_len;
+static Uint32 *fb_row;                 /* one upscaled scanline, built then memcpy'd */
+static SDL_Renderer *pres_ren;         /* fallback only */
+static SDL_Texture *pres_tex;          /* fallback only */
 static SDL_Texture *tex_font, *tex_bg, *tex_icon[ICON_COUNT];
 
 typedef struct { Uint8 r, g, b; } Col;
@@ -1342,32 +1358,125 @@ static void handle_ok(int *quit)
 
 /* ---------------------------------------------------------------- setup */
 
+/* Try to take over /dev/fb0. Needs 32bpp; returns the canvas pixel format that
+ * matches the framebuffer's channel order, or 0 if fbdev can't be used. */
+static Uint32 fb_open(void)
+{
+	struct fb_fix_screeninfo fix;
+	struct fb_var_screeninfo var;
+	Uint32 fmt;
+	const char *force = getenv("GALLA_UI_VIDEO");
+
+	if (force && !strcmp(force, "sdl")) return 0;
+	for (int i = 0; i < 10 && fb_fd < 0; i++) {
+		fb_fd = open("/dev/fb0", O_RDWR);
+		if (fb_fd < 0) usleep(100000);
+	}
+	if (fb_fd < 0) return 0;
+	if (ioctl(fb_fd, FBIOGET_FSCREENINFO, &fix) || ioctl(fb_fd, FBIOGET_VSCREENINFO, &var)) goto fail;
+	if (var.bits_per_pixel != 32) goto fail;
+	if (var.red.offset == 16 && var.blue.offset == 0) fmt = SDL_PIXELFORMAT_ARGB8888;
+	else if (var.red.offset == 0 && var.blue.offset == 16) fmt = SDL_PIXELFORMAT_ABGR8888;
+	else goto fail;
+
+	fb_len = fix.smem_len;
+	fb_map = mmap(NULL, fb_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_fd, 0);
+	if (fb_map == MAP_FAILED) { fb_map = NULL; goto fail; }
+
+	OW = (int)var.xres; OH = (int)var.yres;
+	fb_stride = (int)fix.line_length;
+	UI_SCALE = clampi((OW < OH ? OW : OH) / LW, 1, 16);
+	fb_xoff = (OW - LW * UI_SCALE) / 2;
+	fb_yoff = (OH - LH * UI_SCALE) / 2;
+	if (fb_xoff < 0) fb_xoff = 0;
+	if (fb_yoff < 0) fb_yoff = 0;
+	fb_row = malloc((size_t)LW * UI_SCALE * 4);
+	if (!fb_row) goto fail;
+
+	var.yoffset = 0;
+	ioctl(fb_fd, FBIOPAN_DISPLAY, &var);
+	memset(fb_map, 0, fb_len);              /* black borders, once */
+	return fmt;
+fail:
+	if (fb_map) { munmap(fb_map, fb_len); fb_map = NULL; }
+	close(fb_fd); fb_fd = -1;
+	return 0;
+}
+
+/* nearest-neighbour integer upscale of the canvas into the framebuffer */
+static void present_fb(void)
+{
+	const int S = UI_SCALE;
+	SDL_LockSurface(canvas);
+	for (int y = 0; y < LH; y++) {
+		const Uint32 *src = (const Uint32 *)((const Uint8 *)canvas->pixels + y * canvas->pitch);
+		Uint32 *d = fb_row;
+		for (int x = 0; x < LW; x++) {
+			Uint32 px = src[x];
+			for (int k = 0; k < S; k++) *d++ = px;
+		}
+		for (int k = 0; k < S; k++) {
+			int dy = fb_yoff + y * S + k;
+			if (dy >= OH) break;
+			memcpy(fb_map + (size_t)dy * fb_stride + (size_t)fb_xoff * 4, fb_row, (size_t)LW * S * 4);
+		}
+	}
+	SDL_UnlockSurface(canvas);
+}
+
+static void present(void)
+{
+	if (fb_map) { present_fb(); return; }
+	SDL_UpdateTexture(pres_tex, NULL, canvas->pixels, canvas->pitch);
+	SDL_RenderClear(pres_ren);
+	SDL_RenderCopy(pres_ren, pres_tex, NULL, NULL);
+	SDL_RenderPresent(pres_ren);
+}
+
 static int ui_init(void)
 {
 	SDL_RendererInfo ri;
+	Uint32 fmt = fb_open();
 
-	if (SDL_Init(SDL_INIT_VIDEO) < 0) {
-		fprintf(stderr, "galla-ui: SDL_Init: %s\n", SDL_GetError());
-		return -1;
+	if (fmt) {
+		/* no video subsystem at all: we only need timers + the (unused) event queue */
+		if (SDL_Init(SDL_INIT_TIMER | SDL_INIT_EVENTS) < 0) {
+			fprintf(stderr, "galla-ui: SDL_Init: %s\n", SDL_GetError());
+			return -1;
+		}
+	} else {
+		if (SDL_Init(SDL_INIT_VIDEO) < 0) {
+			fprintf(stderr, "galla-ui: SDL_Init: %s\n", SDL_GetError());
+			return -1;
+		}
+		fmt = SDL_PIXELFORMAT_ARGB8888;
 	}
 	IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
 
-	win = SDL_CreateWindow("Galla", 0, 0, 0, 0, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_OPENGL);
-	if (!win) { fprintf(stderr, "galla-ui: window: %s\n", SDL_GetError()); return -1; }
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");       /* nearest-neighbour: hard pixels */
-	ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-	if (!ren) ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-	if (!ren) { fprintf(stderr, "galla-ui: renderer: %s\n", SDL_GetError()); return -1; }
-	if (!SDL_GetRendererInfo(ren, &ri)) have_vsync = !!(ri.flags & SDL_RENDERER_PRESENTVSYNC);
-	SDL_GetRendererOutputSize(ren, &OW, &OH);
-	SDL_ShowCursor(SDL_DISABLE);
 
-	/* Fixed 240x240 canvas, scaled by a whole number only. The RG Rotate's
-	 * 720x720 panel gives exactly 3x; any other output is centred with black
-	 * borders rather than stretched. */
-	SDL_RenderSetLogicalSize(ren, LW, LH);
-	UI_SCALE = clampi((OW < OH ? OW : OH) / LW, 1, 16);
-	SDL_RenderSetIntegerScale(ren, (OW < OH ? OW : OH) >= LW);
+	if (!fb_map) {
+		/* fallback: GL only ever sees one 240x240 texture and one quad */
+		win = SDL_CreateWindow("Galla", 0, 0, 0, 0, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_OPENGL);
+		if (!win) { fprintf(stderr, "galla-ui: window: %s\n", SDL_GetError()); return -1; }
+		pres_ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+		if (!pres_ren) pres_ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+		if (!pres_ren) { fprintf(stderr, "galla-ui: renderer: %s\n", SDL_GetError()); return -1; }
+		if (!SDL_GetRendererInfo(pres_ren, &ri)) have_vsync = !!(ri.flags & SDL_RENDERER_PRESENTVSYNC);
+		SDL_GetRendererOutputSize(pres_ren, &OW, &OH);
+		SDL_ShowCursor(SDL_DISABLE);
+		/* whole-number scale only; anything else is centred with black borders */
+		SDL_RenderSetLogicalSize(pres_ren, LW, LH);
+		UI_SCALE = clampi((OW < OH ? OW : OH) / LW, 1, 16);
+		SDL_RenderSetIntegerScale(pres_ren, (OW < OH ? OW : OH) >= LW);
+		pres_tex = SDL_CreateTexture(pres_ren, fmt, SDL_TEXTUREACCESS_STREAMING, LW, LH);
+		if (!pres_tex) { fprintf(stderr, "galla-ui: texture: %s\n", SDL_GetError()); return -1; }
+	}
+
+	canvas = SDL_CreateRGBSurfaceWithFormat(0, LW, LH, 32, fmt);
+	if (!canvas) { fprintf(stderr, "galla-ui: canvas: %s\n", SDL_GetError()); return -1; }
+	ren = SDL_CreateSoftwareRenderer(canvas);
+	if (!ren) { fprintf(stderr, "galla-ui: renderer: %s\n", SDL_GetError()); return -1; }
 	SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
 	bake_font();
@@ -1443,13 +1552,23 @@ int main(void)
 		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
 		SDL_RenderClear(ren);
 		draw_frame(dt, t, now, fade);
-		SDL_RenderPresent(ren);
-		if (!have_vsync) SDL_Delay(12);
+		present();
+		/* cap at ~60fps; only the SDL fallback with real vsync paces itself */
+		if (!have_vsync) {
+			Uint32 spent = SDL_GetTicks() - now;
+			if (spent < 16) SDL_Delay(16 - spent);
+		}
 	}
 out:
 	free(games); free(items);
 	SDL_DestroyRenderer(ren);
-	SDL_DestroyWindow(win);
+	if (pres_tex) SDL_DestroyTexture(pres_tex);
+	if (pres_ren) SDL_DestroyRenderer(pres_ren);
+	if (win) SDL_DestroyWindow(win);
+	if (canvas) SDL_FreeSurface(canvas);
+	if (fb_map) munmap(fb_map, fb_len);
+	if (fb_fd >= 0) close(fb_fd);
+	free(fb_row);
 	IMG_Quit();
 	SDL_Quit();
 	return 0;
