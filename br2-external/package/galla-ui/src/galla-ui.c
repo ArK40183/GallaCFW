@@ -60,10 +60,70 @@
 
 /* ------------------------------------------------------------------ data */
 
-enum { SYS_NGPC = 0, SYS_NGP = 1, SYS_ALL = 2 };
-static const char *SYS_DIR[]  = { "ngpc", "ngp" };
-static const char *SYS_NAME[] = { "Neo Geo Pocket Color", "Neo Geo Pocket", "All Games" };
-static const char *SYS_TAG[]  = { "NGPC", "NGP" };
+/* Systems come from the core map (CORES_CONF, see board/.../etc/galla/cores.conf):
+ *   dir|name|tag|core.so|ext ext ...
+ * so adding a core needs no change here. SYS_ALL is the "All Games" pseudo system. */
+#ifndef CORES_CONF
+#define CORES_CONF "/etc/galla/cores.conf"
+#endif
+#define MAXSYS  16
+#define SYS_ALL 99
+
+typedef struct {
+	char dir[32], name[48], tag[12], core[64], ext[96];
+} System;
+
+static int read_file(const char *path, char *buf, size_t n);
+static System systems[MAXSYS];
+static int nsys;
+
+static const char *SYS_NAME_ALL = "All Games";
+
+static const char *const DEFAULT_CORES =
+	"ngpc|Neo Geo Pocket Color|NGPC|mednafen_ngp_libretro.so|.ngc .ngpc .npc .zip\n"
+	"ngp|Neo Geo Pocket|NGP|mednafen_ngp_libretro.so|.ngp .zip\n"
+	"gbc|Game Boy Color|GBC|gambatte_libretro.so|.gbc .zip\n"
+	"gb|Game Boy|GB|gambatte_libretro.so|.gb .zip\n";
+
+static void parse_cores(const char *text)
+{
+	char buf[2048];
+	snprintf(buf, sizeof(buf), "%s", text);
+	for (char *line = strtok(buf, "\n"); line && nsys < MAXSYS; line = strtok(NULL, "\n")) {
+		char *f[5] = { 0 };
+		int n = 0;
+		while (*line == ' ' || *line == '\t') line++;
+		if (!*line || *line == '#') continue;
+		for (char *p = line; n < 5; ) {
+			f[n++] = p;
+			p = strchr(p, '|');
+			if (!p) break;
+			*p++ = 0;
+		}
+		if (n < 5) continue;
+		System *y = &systems[nsys++];
+		snprintf(y->dir, sizeof(y->dir), "%s", f[0]);
+		snprintf(y->name, sizeof(y->name), "%s", f[1]);
+		snprintf(y->tag, sizeof(y->tag), "%s", f[2]);
+		snprintf(y->core, sizeof(y->core), "%s", f[3]);
+		snprintf(y->ext, sizeof(y->ext), "%s", f[4]);
+	}
+}
+
+static void load_cores(void)
+{
+	char buf[2048];
+	nsys = 0;
+	if (!read_file(CORES_CONF, buf, sizeof(buf))) parse_cores(buf);
+	if (!nsys) parse_cores(DEFAULT_CORES);
+}
+
+static int sys_index(const char *dir)
+{
+	for (int i = 0; i < nsys; i++)
+		if (!strcmp(systems[i].dir, dir)) return i;
+	return -1;
+}
 
 typedef struct {
 	char path[PATH_MAX];
@@ -115,10 +175,15 @@ static int has_ext(const char *name, const char *const *ext, int n)
 	return 0;
 }
 
-static int has_rom_ext(const char *name)
+static int has_rom_ext(const System *y, const char *name)
 {
-	static const char *ext[] = { ".ngp", ".ngc", ".ngpc", ".npc", ".zip" };
-	return has_ext(name, ext, 5);
+	const char *dot = strrchr(name, '.');
+	char ext[sizeof(y->ext)];
+	if (!dot) return 0;
+	snprintf(ext, sizeof(ext), "%s", y->ext);
+	for (char *t = strtok(ext, " "); t; t = strtok(NULL, " "))
+		if (!strcasecmp(dot, t)) return 1;
+	return 0;
 }
 
 static int cmp_games(const void *a, const void *b)
@@ -130,14 +195,15 @@ static void scan_roms(void)
 {
 	free(games);
 	games = NULL; ngames = capgames = 0;
-	for (int s = 0; s < 2; s++) {
+	if (!nsys) load_cores();
+	for (int s = 0; s < nsys; s++) {
 		char dir[PATH_MAX];
-		snprintf(dir, sizeof(dir), ROMS_ROOT "/roms/%s", SYS_DIR[s]);
+		snprintf(dir, sizeof(dir), ROMS_ROOT "/roms/%s", systems[s].dir);
 		DIR *d = opendir(dir);
 		struct dirent *e;
 		if (!d) continue;
 		while ((e = readdir(d))) {
-			if (e->d_name[0] == '.' || !has_rom_ext(e->d_name)) continue;
+			if (e->d_name[0] == '.' || !has_rom_ext(&systems[s], e->d_name)) continue;
 			if (ngames == capgames) {
 				capgames = capgames ? capgames * 2 : 64;
 				games = realloc(games, capgames * sizeof(Game));
@@ -786,7 +852,7 @@ static const char *screen_title(void)
 {
 	switch (scr) {
 	case S_SYSTEMS:  return "Explore Content";
-	case S_GAMES:    return SYS_NAME[ctx];
+	case S_GAMES:    return ctx == SYS_ALL ? SYS_NAME_ALL : systems[ctx].name;
 	case S_FAVS:     return "Collection";
 	case S_HIST:     return "History";
 	case S_APPS:     return "Applications";
@@ -886,13 +952,13 @@ static void build(void)
 	char buf[128];
 	switch (scr) {
 	case S_SYSTEMS: {
-		int cnt[2] = { 0, 0 };
+		int cnt[MAXSYS] = { 0 };
 		for (int i = 0; i < ngames; i++) cnt[games[i].sys]++;
 		snprintf(buf, sizeof(buf), "%d", ngames);
-		add_item(SYS_NAME[SYS_ALL], buf, SYS_ALL);
-		for (int s = 0; s < 2; s++) {
+		add_item(SYS_NAME_ALL, buf, SYS_ALL);
+		for (int s = 0; s < nsys; s++) {
 			snprintf(buf, sizeof(buf), "%d", cnt[s]);
-			add_item(SYS_NAME[s], buf, s);
+			add_item(systems[s].name, buf, s);
 		}
 		break;
 	}
@@ -994,7 +1060,7 @@ static void build(void)
 		add_item("Layout from", "MustardOS", 0);
 		add_item("Kernel port", "beebono", 0);
 		add_item("Emulation", "RetroArch", 0);
-		add_item("Core", "Beetle NGP", 0);
+		add_item("Cores", "Beetle NGP, Gambatte", 0);
 		add_item("Built with", "Buildroot", 0);
 		add_item("Pixel font", "Galla 5x7", 0);
 		break;
@@ -1007,7 +1073,8 @@ static void build(void)
 		add_item("SDL2", buf, 0);
 		snprintf(buf, sizeof(buf), "%d.%d.%d", iv->major, iv->minor, iv->patch);
 		add_item("SDL2_image", buf, 0);
-		add_item("RetroArch", "Beetle NGP", 0);
+		add_item("Gambatte", "GB / GBC core", 0);
+		add_item("Beetle NGP", "NGP / NGPC core", 0);
 		add_item("Mesa", "panfrost", 0);
 		uname(&u);
 		add_item("Linux", u.release, 0);
@@ -1052,7 +1119,7 @@ static void launch_entry(const char *sys, const char *path, const char *last)
 
 static void launch_game(int gi)
 {
-	launch_entry(SYS_DIR[games[gi].sys], games[gi].path, games[gi].path);
+	launch_entry(systems[games[gi].sys].dir, games[gi].path, games[gi].path);
 	push_history(games[gi].path);
 	bump_activity(games[gi].path);
 }
@@ -1178,7 +1245,7 @@ static void draw_preview(const Game *g)
 	int ty = py + PANEL_W + 6;
 	for (int i = 0; i < nl; i++, ty += PXF_LINE) text(line[i], 1, K_WHITE, px + PANEL_W / 2, ty, T_C, 255);
 	ty += 3;
-	snprintf(tag, sizeof(tag), "%s - %d play%s", SYS_TAG[g->sys], sel_plays, sel_plays == 1 ? "" : "s");
+	snprintf(tag, sizeof(tag), "%s - %d play%s", systems[g->sys].tag, sel_plays, sel_plays == 1 ? "" : "s");
 	text(tag, 1, K_DIM, px + PANEL_W / 2, ty, T_C, 255);
 }
 
