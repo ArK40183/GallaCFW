@@ -58,15 +58,16 @@ int main(int argc, char **argv)
 		"Pok\xC3\xA9mon Puzzle.ngp", "King of Fighters R-2 (World).ngc", "Dark Arms - Beast Buster 1999.ngp",
 		"Faselei!.ngc", "Puyo Pop.ngc", "Neo Turf Masters.ngp", "Samurai Shodown! 2.ngc",
 		"Fatal Fury - First Contact.ngc", "Bust-A-Move Pocket.ngc", "Melon-chan no Seichou Nikki.ngc",
+		"Tetris (World).gb", "Super Mario Land (World).gb", "Pokemon - Crystal Version (USA).gbc",
 	};
 	char cmd[PATH_MAX + 64], p[PATH_MAX];
 	if (argc < 2) { fprintf(stderr, "usage: snapshot <outdir>\n"); return 1; }
 	OUT = argv[1];
 	mkdir(OUT, 0755);
-	snprintf(cmd, sizeof(cmd), "rm -rf " ROMS_ROOT "; mkdir -p " ROMS_ROOT "/roms/ngp " ROMS_ROOT "/roms/ngpc " ROMS_ROOT "/galla/covers " ROMS_ROOT "/galla/apps");
+	snprintf(cmd, sizeof(cmd), "rm -rf " ROMS_ROOT "; mkdir -p " ROMS_ROOT "/roms/ngp " ROMS_ROOT "/roms/ngpc " ROMS_ROOT "/roms/gb " ROMS_ROOT "/roms/gbc " ROMS_ROOT "/galla/covers " ROMS_ROOT "/galla/apps");
 	if (system(cmd)) return 1;
 	for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
-		snprintf(p, sizeof(p), ROMS_ROOT "/roms/%s/%s", strstr(names[i], ".ngp") ? "ngp" : "ngpc", names[i]);
+		snprintf(p, sizeof(p), ROMS_ROOT "/roms/%s/%s", strstr(names[i], ".ngp") ? "ngp" : strstr(names[i], ".gbc") ? "gbc" : strstr(names[i], ".gb") ? "gb" : "ngpc", names[i]);
 		touch(p, "x");
 	}
 	touch(ROMS_ROOT "/galla/apps/File Manager.sh", "");
@@ -100,7 +101,8 @@ int main(int argc, char **argv)
 	mock_ticks += 3000; snap("games_long_marquee_mid", 1);
 	sel = 8; scroll_pos = 0; snap("games_scrolled", 20);
 	sel = 14; snap("games_end", 20);
-	sp = 1; scr = S_SYSTEMS; enter(S_GAMES, SYS_NGP); snap("games_ngp", 12);
+	sp = 1; scr = S_SYSTEMS; enter(S_GAMES, sys_index("ngp")); snap("games_ngp", 12);
+	sp = 1; scr = S_SYSTEMS; enter(S_GAMES, sys_index("gb")); snap("games_gb", 12);
 	scr = S_MAIN; sp = 0; enter(S_FAVS, 0); snap("favs", 12);
 	scr = S_MAIN; sp = 0; enter(S_HIST, 0); snap("history", 12);
 	scr = S_MAIN; sp = 0; enter(S_APPS, 0); snap("apps", 12);

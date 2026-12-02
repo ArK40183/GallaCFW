@@ -1,6 +1,16 @@
 #!/bin/sh
 export SDL_VIDEODRIVER=kmsdrm
 export HOME=/root
+CORES_CONF=/etc/galla/cores.conf
+CORE_DIR=/usr/lib/libretro
+
+# core_for <system dir>: print the core path from cores.conf (empty if unknown)
+core_for() {
+	while IFS='|' read -r dir _ _ core _; do
+		[ "$dir" = "$1" ] && { echo "$CORE_DIR/$core"; return 0; }
+	done < "$CORES_CONF"
+	return 1
+}
 mkdir -p /run/galla /root
 
 while :; do
@@ -14,8 +24,13 @@ while :; do
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue
 		fi
-		retroarch --config /etc/galla/retroarch.cfg \
-			-L /usr/lib/libretro/mednafen_ngp_libretro.so "$rom" \
+		core="$(core_for "$sys")"
+		if [ -z "$core" ] || [ ! -f "$core" ]; then
+			echo "no core for system '$sys' (looked for: $core)" >/run/galla/retroarch.log
+			sleep 3
+			continue
+		fi
+		retroarch --config /etc/galla/retroarch.cfg -L "$core" "$rom" \
 			>/run/galla/retroarch.log 2>&1
 	elif [ "$rc" != 0 ]; then
 		sleep 3
