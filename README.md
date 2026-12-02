@@ -18,26 +18,47 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    ```
    ROMS:/roms/ngp
    ROMS:/roms/ngpc
-   ROMS:/galla/{saves,states,covers}
+   ROMS:/galla/{saves,states,covers,apps}
+   ROMS:/update
    ```
    Later boots just mount it. The script never touches any disk that doesn't carry `GALLA`, so the
    internal eMMC is safe.
-4. `galla-session` starts `galla-ui`, the launcher. Picking a game starts RetroArch with the
+4. `S35galla-update` applies `ROMS:/update/update.tar` if one is there (see [Updating](#updating)) and reboots.
+5. `galla-session` starts `galla-ui`, the launcher. Picking a game starts RetroArch with the
    Beetle NGP core; **Select + Start** quits back to the launcher.
 
 Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC.
 
+## Updating
+
+Every CI build also publishes `update.tar` next to the full SD card image (`scripts/make-update.sh` makes
+the same file locally). It replaces the kernel + embedded OS (`Image`) and DTB on the `GALLA` partition, so
+you can update a card without reflashing it:
+
+1. Copy `update.tar` to `ROMS:/update/update.tar` (the folder is created on boot).
+2. Reboot the device. A progress bar shows on the splash while it applies, then it reboots by itself.
+
+The tar holds only `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. On boot `S35galla-update`
+rejects anything else, checks the checksums and that `Image` is an arm64 kernel, makes sure there is room, and
+refuses to run on a battery below 25% that isn't charging (the tar stays put until you plug in). It writes the
+new files beside the old ones, reads them back, and only then renames them over the old ones, so a bad tar or
+failed copy leaves the current system untouched. A rejected tar becomes `update.tar.failed` (no boot loops);
+the reason is in `ROMS:/update/update.log`. It does not touch the `uboot` partition or your ROMS files, so a new U-Boot still needs a reflash.
+The running build is shown as **Build** under Information -> Device Details.
+
 ## Launcher
 
-Pixel-art, MustardOS-style frontend in red and black (SDL2/KMSDRM, gamepad read straight from evdev),
-laid out for the RG Rotate's **1:1 720x720 screen**.
+Pixel-art, MustardOS-style frontend in red and black (SDL2 software renderer, output straight to the
+framebuffer, gamepad read straight from evdev), laid out for the RG Rotate's **1:1 720x720 screen**.
 
-The whole UI is drawn on a fixed **240x240 logical canvas** that SDL scales by an exact integer
-(3x on the Rotate) with nearest-neighbour filtering, so every UI pixel is a crisp 3x3 block, nothing is
-ever stretched, and the layout is square. On any other output size the canvas is still integer-scaled and
-centred with black borders. The font (5x7 bitmap, monospaced) and the icons (16x16) are compiled into the
-binary; there are no TTF files and no SDL2_ttf. Cover art is shrunk to an 80x80 slot when loaded, so it
-shows as chunky pixels as well.
+The whole UI is drawn on a fixed **240x240 logical canvas** by SDL's *software* renderer, then scaled by an
+exact integer (3x on the Rotate) with nearest-neighbour into `/dev/fb0`. Every UI pixel is a crisp 3x3 block,
+nothing is ever stretched, and the layout is square. On any other output size the canvas is still
+integer-scaled and centred with black borders. No GL is involved in the menu, so it runs at ~60fps even
+without a working GPU driver. If fbdev is unusable (not 32bpp, no `/dev/fb0`) it falls back to showing the
+canvas as one SDL/GL texture; set `GALLA_UI_VIDEO=sdl` to force that path. The font (5x7 bitmap, monospaced)
+and the icons (16x16) are compiled into the binary; there are no TTF files and no SDL2_ttf. Cover art is
+shrunk to an 80x80 slot when loaded, so it shows as chunky pixels as well.
 
 Main menu is a 4x2 grid of square tiles with the selected name in a bar underneath and a one-line summary
 below that:
@@ -84,7 +105,8 @@ A fresh build is slow (Mesa, RetroArch, the kernel); downloads are cached afterw
 The workflow fails with `Buildroot did not accept: <option>` if any option in
 `br2-external/configs/galla_defconfig` is not known to the Buildroot version in use.
 
-Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `SHA256SUMS`.
+Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`.
+Each build is stamped `<date>-<commit>` into `/etc/galla-release` (and into `update.tar`'s `VERSION`).
 
 ## Boot it
 
@@ -122,7 +144,10 @@ An *empty* `uboot` partition hangs the device, which is why the slot is only cre
 - Audio needs the AGDSP firmware (included, from your repo's initramfs overlay) and a working mixer state.
   `S40galla-audio` sets `DSP VBC Profile Select`; for the full route, save a working state with
   `alsactl store -f /mnt/ROMS/galla/asound.state` and it is restored on boot.
-- Graphics use Mesa panfrost with a software fallback; the Mali userspace path is untested on this kernel.
+- RetroArch renders through Mesa panfrost with a software fallback; the Mali userspace path is untested on this
+  kernel. The launcher doesn't use it (CPU-rendered into fbdev), so the menu is unaffected. Without vsync on
+  fbdev, fast scrolling can tear a little.
+- Updates replace only the kernel/OS and DTB; U-Boot and the SPL are still flashed by hand.
 - RetroArch button codes are the standard Linux `BTN_*` values (A=BTN_EAST, B=BTN_SOUTH, Select/Start
   `314`/`315`, D-pad `544`-`547`); edit `br2-external/board/rg-rotate/overlay/etc/galla/retroarch.cfg`
   if your physical layout differs.
@@ -134,4 +159,5 @@ wget https://buildroot.org/downloads/buildroot-2025.02.12.tar.xz && tar xf build
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external galla_defconfig
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
 UBOOT_IMG=/path/to/uboot_dhtb.img scripts/make-sdcard.sh out/images galla-sdcard.img
+scripts/make-update.sh out/images update.tar          # optional: OTA tar for ROMS:/update/
 ```
