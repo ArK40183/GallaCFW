@@ -1,9 +1,13 @@
 #!/bin/sh
 # galla-input-cfg: print RetroArch gamepad binds for this device on stdout.
 #
-# galla-ui reads raw evdev key codes (BTN_SOUTH = 304 ...), but RetroArch's joypad drivers (sdl2, and
-# udev before it) do NOT: SDL's evdev joystick backend, like the udev driver, numbers the buttons a pad actually has 0,1,2,... in key-code order, so a bind of
-# "304" never matches anything. This reads the pad's key bitmap from sysfs, works out that
+# Layout = the RG Rotate layout of RG OS (RGOS): RetroPad B = BTN_SOUTH 304, A = BTN_EAST 305, X = BTN_NORTH 307,
+# Y = BTN_WEST 308, L/R 310/311, L2/R2 312/313, L3/R3 317/318, Select 314, Start 315, Menu 316, D-pad 544-547.
+# galla-ui reads the same raw evdev key codes, so the launcher and RetroArch agree.
+#
+# RetroArch's joypad drivers (linuxraw/joydev, sdl2, udev) do NOT take raw key codes: they number the buttons a pad
+# actually has 0,1,2,... in key-code order (RGOS gets fixed numbers 0-16 only because its input hub re-creates the
+# pad with all 17 keys), so a bind of "304" never matches anything. This reads the pad's key bitmap from sysfs, works out that
 # numbering, and emits the binds. It also makes sure udev tags the pad ID_INPUT_JOYSTICK=1,
 # because the driver ignores devices without it (a pure-key gamepad usually lacks the tag).
 #
@@ -24,15 +28,15 @@ hat_of() {
 binds() {
 	awk -v bpl="$BPL" -v hat="${1:-0}" '
 	BEGIN {
-		# Pad buttons (input_player1_<name>_btn). This pad has no analog sticks, so no L3/R3 and no axes.
+		# Pad buttons (input_player1_<name>_btn). No analog sticks (no axes); L3/R3 are bound only if the pad reports them.
 		# Names starting with "hk_" are RetroArch hotkeys (input_<name>_btn); they only fire while Menu is held.
-		nb = split("a:304 b:305 x:308 y:307 l:310 r:311 l2:312 r2:313 " \
+		nb = split("b:304 a:305 x:307 y:308 l:310 r:311 l2:312 r2:313 l3:317 r3:318 " \
 			"select:314 start:315 up:544 down:545 left:546 right:547 " \
-			"hk_enable_hotkey:316 hk_exit_emulator:314 hk_menu_toggle:315 " \
+			"hk_enable_hotkey:316 hk_exit_emulator:315 hk_menu_toggle:314 " \
 			"hk_save_state:311 hk_load_state:310 " \
 			"hk_state_slot_increase:547 hk_state_slot_decrease:546 " \
-			"hk_hold_fast_forward:313 hk_rewind:312 " \
-			"hk_screenshot:308 hk_pause_toggle:305", B, " ")
+			"hk_hold_fast_forward:313 " \
+			"hk_screenshot:307 hk_pause_toggle:305", B, " ")
 		split("h0up h0down h0left h0right", HAT, " ")
 	}
 	{

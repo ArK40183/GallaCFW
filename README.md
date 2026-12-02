@@ -265,61 +265,48 @@ Reading it:
   kernel. The launcher doesn't use it (CPU-rendered into fbdev), so the menu is unaffected. Without vsync on
   fbdev, fast scrolling can tear a little.
 - Updates replace only the kernel/OS and DTB; U-Boot and the SPL are still flashed by hand.
-- RetroArch's joypad driver (now `sdl2`; it was `udev`) numbers a pad's buttons 0, 1, 2... rather than using raw `BTN_*` codes, so the binds are generated at
-  launch by `/usr/bin/galla-input-cfg` from the pad's real key bitmap (Nintendo layout: A=right button `304`, B=bottom `305`,
-  X=top `308`, Y=left `307`, Select/Start `314`/`315`, Menu `316` is the hotkey, D-pad `544`-`547`). It also tags the pad
-  `ID_INPUT_JOYSTICK` for udev, which both SDL and the old udev driver require to treat it as a joystick. To change the layout edit the code table in that script. The generated
-  binds and any detection message are copied to `ROMS:/galla/retroarch-last.log` after each game.
+- Inputs use the **same layout as RG OS on the RG Rotate**, so the launcher and RetroArch behave alike. RetroArch's joypad
+  drivers number a pad's buttons 0, 1, 2... rather than using raw `BTN_*` codes, so `/usr/bin/galla-input-cfg` works the
+  numbers out at launch from the pad's real key bitmap and `galla-session` appends the result to the RetroArch config.
+  `retroarch.cfg` also carries RG OS's fixed binds as defaults in case no pad is detected. The generated binds and any
+  detection message are copied to `ROMS:/galla/retroarch-last.log` after each game.
 
-### Gamepad driver: sdl2
+### Gamepad driver: linuxraw
 
-RetroArch is built with SDL2 (`--enable-sdl2`) and `retroarch.cfg` sets `input_joypad_driver = "sdl2"`; video is still
-KMS/GL and audio ALSA. The same generated binds are used, since SDL numbers evdev buttons in the same order as the old
-udev driver. Check `retroarch-last.log` for the `[SDL]`/joypad lines after a game.
+Like RG OS, `retroarch.cfg` sets `input_joypad_driver = "linuxraw"` (kernel joydev, `/dev/input/js*`; `CONFIG_INPUT_JOYDEV=y`
+is in the kernel fragment). Video is KMS/GL and audio ALSA. Check `retroarch-last.log` after a game for the generated binds.
 
-#### Button map (sdl2 index = position in the pad's key bitmap)
+#### Button map (index = position in the pad's key bitmap)
 
-The pad has 15 inputs: D-pad, A/B/X/Y, L1/R1/L2/R2, Select, Start, Menu. **There are no analog sticks**, so there are
-no axes and no L3/R3; nothing is bound for them.
+The pad has D-pad, four face buttons, L1/R1/L2/R2, Select, Start and Menu (L3/R3 are bound only if the pad reports them).
+There are no analog sticks. Names are RetroPad names; the launcher uses A = confirm, B = back, X = options.
 
-| Button | evdev | SDL2 idx | RetroPad bind |
+| Button | evdev | index | RetroPad bind |
 |---|---|---|---|
-| A / B | 304 / 305 | 0 / 1 | `a_btn` / `b_btn` |
-| Y / X | 307 / 308 | 2 / 3 | `y_btn` / `x_btn` |
+| B (bottom) / A (right) | 304 / 305 | 0 / 1 | `b_btn` / `a_btn` |
+| X (top) / Y (left) | 307 / 308 | 2 / 3 | `x_btn` / `y_btn` |
 | L1 / R1 | 310 / 311 | 4 / 5 | `l_btn` / `r_btn` |
 | L2 / R2 | 312 / 313 | 6 / 7 | `l2_btn` / `r2_btn` |
 | Select / Start | 314 / 315 | 8 / 9 | `select_btn` / `start_btn` |
 | Menu | 316 | 10 | hotkey enable (hold) |
-| D-pad U/D/L/R | 544-547 | 11-14 | `up/down/left/right_btn` |
+| L3 / R3 | 317 / 318 | 11 / 12 | `l3_btn` / `r3_btn` (if present) |
+| D-pad U/D/L/R | 544-547 | 13-16 | `up/down/left/right_btn` |
 
-Hotkeys, all while **holding Menu**:
+If the pad has no L3/R3 the D-pad indices shift down by two (11-14); the script recomputes them.
+
+Hotkeys, all while **holding Menu** (same as RG OS):
 
 | Menu + | Action |
 |---|---|
-| Select | Exit emulator |
-| Start | Open the RetroArch menu |
+| Start | Exit emulator |
+| Select | Open the RetroArch menu |
 | R1 / L1 | Save state / Load state |
 | D-pad Right / Left | State slot +1 / -1 |
 | R2 (hold) | Fast-forward |
-| L2 (hold) | Rewind (only works if rewind is enabled in RetroArch settings) |
 | X | Screenshot |
-| B | Pause |
+| A | Pause |
 
-Indices assume the pad reports all 15 buttons; a missing one shifts the later numbers (the script recomputes them) and
-that bind becomes `nul`. If the pad has no `BTN_DPAD_*` keys but does have an `ABS_HAT0` axis, the D-pad (and the slot
-hotkeys) are bound to `h0up/h0down/h0left/h0right` automatically.
-
-If everything works **except the D-pad**, SDL is probably exposing `BTN_DPAD_*` as a hat instead of buttons. Without
-rebuilding, put this in `ROMS:/galla/retroarch-user.cfg`:
-
-```
-input_player1_up_btn = "h0up"
-input_player1_down_btn = "h0down"
-input_player1_left_btn = "h0left"
-input_player1_right_btn = "h0right"
-```
-
-To go back to the old driver, add `input_joypad_driver = "udev"` to the same file.
+To try another joypad driver without rebuilding, put `input_joypad_driver = "sdl2"` (or `"udev"`) in `ROMS:/galla/retroarch-user.cfg`.
 
 ## Local build
 
