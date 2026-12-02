@@ -5,6 +5,10 @@ IMAGES="${1:?usage: make-sdcard.sh <buildroot images dir> <out.img>}"
 OUT="${2:?usage: make-sdcard.sh <buildroot images dir> <out.img>}"
 DTB="${DTB:-ums512-rg-rotate.dtb}"
 UBOOT_IMG="${UBOOT_IMG:-}"
+# The stock SPL never looks at the SD card, and an SD card without a "uboot"
+# partition makes the (patched) SPL fall back to the eMMC, i.e. stock Android.
+# So a U-Boot image is required unless you explicitly opt out.
+ALLOW_NO_UBOOT="${ALLOW_NO_UBOOT:-0}"
 UBOOT_MB="${UBOOT_MB:-16}"
 BOOT_MB="${BOOT_MB:-256}"
 # Microsoft basic data, so Windows gives the GALLA partition a drive letter
@@ -13,18 +17,38 @@ BOOT_MB="${BOOT_MB:-256}"
 BOOT_TYPE="${BOOT_TYPE:-EBD0A0A2-B9E5-4433-87C0-68B6B72699C7}"
 CMDLINE="${CMDLINE:-console=tty0 quiet loglevel=0 rdinit=/init}"
 
+MiB=$((1024 * 1024))
 KERNEL="$IMAGES/Image"
 DTBFILE="$(find "$IMAGES" -name "$DTB" | head -n1)"
 [ -f "$KERNEL" ]  || { echo "missing $KERNEL" >&2; exit 1; }
 [ -f "$DTBFILE" ] || { echo "missing $DTB under $IMAGES" >&2; exit 1; }
 
-MiB=$((1024 * 1024))
-# A partition named "uboot" on the SD card is picked up by the device's SPL
-# *before* the internal U-Boot. If it is empty the SPL jumps into nothing and the
-# device shows no sign of life until the card is removed. So only create the
-# slot when a real U-Boot image is supplied.
+# Boot chain (RG Rotate, custom SPL flashed once to the eMMC):
+#   SPL -> U-Boot from the GPT partition named "uboot" on the SD card
+#       -> extlinux scan of the SD card's *second* partition (mmc 1:2) -> kernel
+# If the SD card has no "uboot" partition the SPL silently falls back to the
+# eMMC U-Boot, which boots stock Android. Hence: uboot is p1, GALLA is p2.
+if [ -z "$UBOOT_IMG" ] && [ "$ALLOW_NO_UBOOT" != 1 ]; then
+  cat >&2 <<MSG
+error: UBOOT_IMG is not set.
+
+The card needs a raw "uboot" partition holding a DHTB-wrapped U-Boot for the
+RG Rotate (e.g. uboot_dhtb.img from thwonp/base618, or one built from
+beebono/u-boot-ums512). Without it the device falls back to the eMMC and
+boots stock Android.
+
+  UBOOT_IMG=/path/to/uboot_dhtb.img $0 $IMAGES $OUT
+
+(ALLOW_NO_UBOOT=1 builds the old layout without it; that only boots if your
+device already has a U-Boot on the eMMC that scans the SD card.)
+MSG
+  exit 1
+fi
 if [ -n "$UBOOT_IMG" ]; then
-  [ "$(stat -c %s "$UBOOT_IMG")" -le $((UBOOT_MB * MiB)) ] || { echo "UBOOT_IMG too large" >&2; exit 1; }
+  [ -f "$UBOOT_IMG" ] || { echo "UBOOT_IMG not found: $UBOOT_IMG" >&2; exit 1; }
+  [ "$(stat -c %s "$UBOOT_IMG")" -le $((UBOOT_MB * MiB)) ] || { echo "UBOOT_IMG too large for ${UBOOT_MB} MiB slot" >&2; exit 1; }
+  [ "$(head -c4 "$UBOOT_IMG")" = "DHTB" ] || echo "warning: $UBOOT_IMG does not start with a DHTB header; the SPL will probably reject it" >&2
+  # uboot = p1, GALLA = p2 (U-Boot's extlinux scan is hardcoded to mmc 1:2)
   P2=$((1 + UBOOT_MB))
 else
   P2=1
