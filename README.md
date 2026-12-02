@@ -235,6 +235,27 @@ audio_sync = "false"
 If the log shows software GL, fixing it means getting the GPU going (the DTB needs the Mali node enabled and
 `CONFIG_DRM_PANFROST` is already set), or building Mesa with LLVM for llvmpipe (large, since the whole OS lives in RAM).
 
+### What `retroarch-last.log` now tells you
+
+Each game now also records: the DRM nodes and which kernel driver owns each `/dev/dri/card*`, GPU/display lines from
+`dmesg`, and CPU/GPU governors and clocks sampled 8 s into the game. While a game runs, `galla-session` sets the CPU
+(and GPU devfreq) governors to `performance` and restores them when you return to the launcher; on a kernel without
+cpufreq the log says so.
+
+Reading it:
+
+- `Renderer: ... Mali-G52` / `Panfrost` -> the GPU is in use; look at audio next (below).
+- `Renderer: ... softpipe` or `llvmpipe` -> software GL. If a `renderD*` node **is** listed, the kernel side works and
+  Mesa is choosing software anyway (it does not know the display driver in `card0`). Create `ROMS:/galla/env.sh` and
+  try, one at a time:
+  ```
+  export MESA_LOADER_DRIVER_OVERRIDE=kmsro
+  export MESA_LOADER_DRIVER_OVERRIDE=panfrost
+  ```
+  (`env.sh` is sourced before RetroArch starts, no rebuild needed.) If there is **no** render node, the problem is
+  the kernel/DTB (Mali node, clocks, power domain, regulator), not userspace.
+- `[ALSA]` errors / underruns -> use the `audio_enable = "false"` test above.
+
 ## Known limits
 
 - Audio needs the AGDSP firmware (included, from your repo's initramfs overlay) and a working mixer state.

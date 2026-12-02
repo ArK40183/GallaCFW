@@ -13,6 +13,37 @@ core_for() {
 }
 mkdir -p /run/galla /root
 
+# Game-time performance: pin the CPU (and GPU devfreq, if the kernel has one) to its top clock while a game runs,
+# remembering the old governors so the launcher goes back to normal power use afterwards. Every write is guarded:
+# a kernel without cpufreq/devfreq simply has nothing to change.
+perf_on() {
+	: >/run/galla/gov.saved
+	for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor /sys/class/devfreq/*/governor; do
+		[ -w "$g" ] || continue
+		echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
+		echo performance >"$g" 2>/dev/null
+	done
+}
+perf_off() {
+	[ -f /run/galla/gov.saved ] || return 0
+	while read -r g v; do
+		[ -n "$v" ] && [ -w "$g" ] && echo "$v" >"$g" 2>/dev/null
+	done </run/galla/gov.saved
+}
+
+# Everything a PC needs to see why a game is slow. Written into retroarch-last.log after each game.
+perf_report() {
+	echo "== DRM nodes"; ls -l /dev/dri 2>&1
+	for d in /sys/class/drm/card[0-9]; do
+		[ -e "$d/device/driver" ] && echo "$(basename "$d") driver: $(basename "$(readlink "$d/device/driver")")"
+	done
+	echo "== gpu/display kernel messages"
+	dmesg 2>/dev/null | grep -i -E "panfrost|mali|sprd.*drm|drm.*sprd|gpu|devfreq" | head -20
+	echo "== governors/clocks sampled 8s into the game"
+	cat /run/galla/perf.txt 2>/dev/null
+	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
+}
+
 while :; do
 	rm -f /run/galla/launch
 	/usr/bin/galla-ui
@@ -41,10 +72,21 @@ while :; do
 		if /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
 			cat /etc/galla/retroarch.cfg /run/galla/input.cfg >/run/galla/retroarch.cfg && cfg=/run/galla/retroarch.cfg
 		fi
+		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
+		# (checked in a subshell first so a typo in the file cannot take the session down)
+		[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
+		perf_on
+		# Sample clocks mid-game (after load, before the user quits) so the log shows what the CPU/GPU really ran at.
+		( sleep 8; { for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq /sys/class/devfreq/*/cur_freq; do
+			[ -r "$f" ] && echo "$f $(cat "$f")"; done; for f in /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; do
+			[ -r "$f" ] && echo "cpu0 governor $(cat "$f")"; done
+			[ -d /sys/devices/system/cpu/cpu0/cpufreq ] || echo "no cpufreq in this kernel: CPU clock cannot be changed from userspace"
+		} >/run/galla/perf.txt 2>&1 ) &
 		retroarch -v --config "$cfg" $extra -L "$core" "$rom" \
 			>/run/galla/retroarch.log 2>&1
+		perf_off
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ cat /run/galla/gpu /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|audio|renderer|vendor|fps|error|fail" \
+		{ perf_report; cat /run/galla/gpu /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 	elif [ "$rc" != 0 ]; then
 		sleep 3
