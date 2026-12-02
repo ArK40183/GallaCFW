@@ -182,6 +182,31 @@ So you need both:
 An *empty* `uboot` partition hangs the device, which is why the slot is only created when a real image is supplied.
 `ALLOW_NO_UBOOT=1` restores the old image without it (only useful if your eMMC U-Boot already scans the SD card).
 
+## Performance (RetroArch running at a few fps)
+
+A Game Boy / NGP core needs almost no CPU, so single-digit fps means the *renderer or audio* is stalling, not the
+core. The two usual causes on this build:
+
+1. **Software GL.** If panfrost is not driving the GPU (no `/dev/dri/renderD*`), Mesa falls back to `swrast`,
+   which without LLVM is *softpipe* and takes a few fps at 720x720.
+2. **Audio blocking.** If the ALSA route is not working, audio sync makes every frame wait on the sound card.
+
+After running any game, `ROMS:/galla/retroarch-last.log` holds the GPU render-node check and RetroArch's
+`[GL]`/`[KMS]`/`[ALSA]` lines (renderer string, audio errors). `Renderer: ... softpipe` or `llvmpipe` (or
+`no render node` at the top) means cause 1; ALSA errors or underruns mean cause 2.
+
+To test without rebuilding, create `ROMS:/galla/retroarch-user.cfg` (appended over `retroarch.cfg`):
+
+```
+# cause 2 test: if fps jumps to 60 (silent), audio routing is the problem
+audio_enable = "false"
+# or keep audio but never wait on it
+audio_sync = "false"
+```
+
+If the log shows software GL, fixing it means getting the GPU going (the DTB needs the Mali node enabled and
+`CONFIG_DRM_PANFROST` is already set), or building Mesa with LLVM for llvmpipe (large, since the whole OS lives in RAM).
+
 ## Known limits
 
 - Audio needs the AGDSP firmware (included, from your repo's initramfs overlay) and a working mixer state.
