@@ -1,7 +1,7 @@
 # GallaOS (GallaCFW)
 
 Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with a Neo Geo Pocket / Color core. Built entirely on
+a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color cores. Built entirely on
 GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
@@ -18,8 +18,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
    ```
-   ROMS:/roms/ngp
-   ROMS:/roms/ngpc
+   ROMS:/roms/{ngp,ngpc,gb,gbc}     (one folder per system in cores.conf)
    ROMS:/galla/{saves,states,covers,apps}
    ROMS:/update
    ```
@@ -27,9 +26,31 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    internal eMMC is safe.
 4. `S35galla-update` applies `ROMS:/update/update.tar` if one is there (see [Updating](#updating)) and reboots.
 5. `galla-session` starts `galla-ui`, the launcher. Picking a game starts RetroArch with the
-   Beetle NGP core; **Select + Start** quits back to the launcher.
+   core for that system (see [Cores](#cores)); **Select + Start** quits back to the launcher.
 
-Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC.
+Put ROMs in the matching folder on the card's ROMS drive from a PC: `.ngp` in `roms/ngp`, `.ngc`/`.ngpc` in
+`roms/ngpc`, `.gb` in `roms/gb`, `.gbc` in `roms/gbc` (`.zip` works in any of them).
+
+## Cores
+
+Libretro cores live in `br2-external/package/galla-core-<name>/` (one directory per core, since Buildroot names
+a package after its directory), listed under one menu in `package/galla-cores/Config.in`. Shared build/install
+macros are in `br2-external/external.mk`.
+
+| System | Folder | Core | Package |
+| --- | --- | --- | --- |
+| Neo Geo Pocket Color | `roms/ngpc` | `mednafen_ngp_libretro.so` | `galla-core-ngp` |
+| Neo Geo Pocket | `roms/ngp` | `mednafen_ngp_libretro.so` | `galla-core-ngp` |
+| Game Boy Color | `roms/gbc` | `gambatte_libretro.so` | `galla-core-gambatte` |
+| Game Boy | `roms/gb` | `gambatte_libretro.so` | `galla-core-gambatte` |
+
+`board/rg-rotate/overlay/etc/galla/cores.conf` maps each system to its folder, menu name, core and extensions.
+The launcher's Explore Content menu, the ROM folder creation on first boot and `galla-session` all read that
+one file. To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`,
+set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
+
+The gambatte package tracks upstream `master` (it has no release tags); pin a commit in
+`galla-core-gambatte.mk` for reproducible builds.
 
 ## Boot logo
 
@@ -87,7 +108,7 @@ below that:
 
 | Tile | Opens |
 | --- | --- |
-| Explore Content | All Games / Neo Geo Pocket Color / Neo Geo Pocket, with cover preview |
+| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB), with cover preview |
 | Collection | your favourites (press **X** on any game to add/remove) |
 | History | recently played games |
 | Applications | `ROMS:/galla/apps/*.sh` launcher scripts |
