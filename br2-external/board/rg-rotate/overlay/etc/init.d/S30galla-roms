@@ -80,8 +80,12 @@ setup() {
 		created=1
 	fi
 
-	mkdir -p "$MNT/roms/ngp" "$MNT/roms/ngpc" \
-	         "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
+	# one ROM folder per system listed in cores.conf
+	while IFS='|' read -r dir _; do
+		case "$dir" in ''|\#*) continue ;; esac
+		mkdir -p "$MNT/roms/$dir"
+	done < /etc/galla/cores.conf
+	mkdir -p "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 
