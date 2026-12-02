@@ -1,7 +1,7 @@
 GALLA_RETROARCH_VERSION = v1.19.1
 GALLA_RETROARCH_SITE = $(call github,libretro,RetroArch,$(GALLA_RETROARCH_VERSION))
 GALLA_RETROARCH_LICENSE = GPL-3.0+
-GALLA_RETROARCH_DEPENDENCIES = host-pkgconf alsa-lib libdrm zlib udev \
+GALLA_RETROARCH_DEPENDENCIES = host-pkgconf alsa-lib libdrm zlib udev sdl2 \
 	$(if $(BR2_PACKAGE_HAS_LIBEGL),libegl) \
 	$(if $(BR2_PACKAGE_HAS_LIBGLES),libgles) \
 	$(if $(BR2_PACKAGE_HAS_LIBGBM),libgbm)
@@ -45,7 +45,7 @@ define GALLA_RETROARCH_CONFIGURE_CMDS
 		--enable-alsa --enable-udev --enable-zlib \
 		--disable-x11 --disable-wayland --disable-vulkan \
 		--disable-pulse --disable-oss --disable-jack \
-		--disable-qt --disable-sdl --disable-sdl2 \
+		--disable-qt --disable-sdl --enable-sdl2 \
 		--disable-videocore \
 		--disable-ffmpeg --disable-discord --disable-networking \
 		|| { tail -n 60 $(@D)/config.log; exit 1; }

@@ -1,8 +1,8 @@
 #!/bin/sh
 # galla-input-cfg: print RetroArch gamepad binds for this device on stdout.
 #
-# galla-ui reads raw evdev key codes (BTN_SOUTH = 304 ...), but RetroArch's udev joypad driver
-# does NOT: it numbers the buttons a pad actually has 0,1,2,... in key-code order, so a bind of
+# galla-ui reads raw evdev key codes (BTN_SOUTH = 304 ...), but RetroArch's joypad drivers (sdl2, and
+# udev before it) do NOT: SDL's evdev joystick backend, like the udev driver, numbers the buttons a pad actually has 0,1,2,... in key-code order, so a bind of
 # "304" never matches anything. This reads the pad's key bitmap from sysfs, works out that
 # numbering, and emits the binds. It also makes sure udev tags the pad ID_INPUT_JOYSTICK=1,
 # because the driver ignores devices without it (a pure-key gamepad usually lacks the tag).

@@ -86,7 +86,7 @@ while :; do
 			>/run/galla/retroarch.log 2>&1
 		perf_off
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; cat /run/galla/gpu /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|audio|renderer|vendor|fps|error|fail" \
+		{ perf_report; cat /run/galla/gpu /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 	elif [ "$rc" != 0 ]; then
 		sleep 3

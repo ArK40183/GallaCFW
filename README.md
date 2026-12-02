@@ -265,11 +265,29 @@ Reading it:
   kernel. The launcher doesn't use it (CPU-rendered into fbdev), so the menu is unaffected. Without vsync on
   fbdev, fast scrolling can tear a little.
 - Updates replace only the kernel/OS and DTB; U-Boot and the SPL are still flashed by hand.
-- RetroArch's udev joypad driver numbers a pad's buttons 0, 1, 2... rather than using raw `BTN_*` codes, so the binds are generated at
+- RetroArch's joypad driver (now `sdl2`; it was `udev`) numbers a pad's buttons 0, 1, 2... rather than using raw `BTN_*` codes, so the binds are generated at
   launch by `/usr/bin/galla-input-cfg` from the pad's real key bitmap (Nintendo layout: A=right button `304`, B=bottom `305`,
   X=top `308`, Y=left `307`, Select/Start `314`/`315`, Menu `316` is the hotkey, D-pad `544`-`547`). It also tags the pad
-  `ID_INPUT_JOYSTICK` for udev, which the driver requires. To change the layout edit the code table in that script. The generated
+  `ID_INPUT_JOYSTICK` for udev, which both SDL and the old udev driver require to treat it as a joystick. To change the layout edit the code table in that script. The generated
   binds and any detection message are copied to `ROMS:/galla/retroarch-last.log` after each game.
+
+### Gamepad driver: sdl2
+
+RetroArch is built with SDL2 (`--enable-sdl2`) and `retroarch.cfg` sets `input_joypad_driver = "sdl2"`; video is still
+KMS/GL and audio ALSA. The same generated binds are used, since SDL numbers evdev buttons in the same order as the old
+udev driver. Check `retroarch-last.log` for the `[SDL]`/joypad lines after a game.
+
+If everything works **except the D-pad**, SDL is probably exposing `BTN_DPAD_*` as a hat instead of buttons. Without
+rebuilding, put this in `ROMS:/galla/retroarch-user.cfg`:
+
+```
+input_player1_up_btn = "h0up"
+input_player1_down_btn = "h0down"
+input_player1_left_btn = "h0left"
+input_player1_right_btn = "h0right"
+```
+
+To go back to the old driver, add `input_joypad_driver = "udev"` to the same file.
 
 ## Local build
 
