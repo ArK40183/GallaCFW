@@ -30,8 +30,17 @@ while :; do
 			sleep 3
 			continue
 		fi
-		retroarch --config /etc/galla/retroarch.cfg -L "$core" "$rom" \
+		# Optional per-device overrides, editable from a PC (see README, "Performance").
+		extra=""
+		[ -f /mnt/ROMS/galla/retroarch-user.cfg ] && extra="--appendconfig /mnt/ROMS/galla/retroarch-user.cfg"
+		# Is there a GPU render node? No node = panfrost is not driving the GPU, so
+		# Mesa falls back to software GL (softpipe, no LLVM), which is a few fps.
+		ls /dev/dri/renderD* >/run/galla/gpu 2>&1 || echo "no render node: software GL" >>/run/galla/gpu
+		retroarch -v --config /etc/galla/retroarch.cfg $extra -L "$core" "$rom" \
 			>/run/galla/retroarch.log 2>&1
+		# Keep the renderer / audio / fps lines where a PC can read them.
+		{ cat /run/galla/gpu; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|audio|renderer|vendor|fps|error|fail" \
+			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi
