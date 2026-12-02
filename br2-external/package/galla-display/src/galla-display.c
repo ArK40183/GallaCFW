@@ -89,7 +89,7 @@ static void draw_background(void)
 
 static void draw_logo(void)
 {
-	const char *name = "GALLA", *sub = "NEO GEO POCKET";
+	const char *name = "GALLA", *sub = "FOR ALL YOUR EMULATION NEEDS";
 	int sc = 6, w = text_w(name, sc, 1), x = (LW - w) / 2, y = 80;
 
 	draw_background();
