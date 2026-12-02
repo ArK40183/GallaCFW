@@ -314,10 +314,10 @@ static void bump_activity(const char *path)
 /* ---------------------------------------------------------------- input */
 
 enum { A_NONE, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_OK, A_BACK, A_X };
-#define BTN_A_CODE  305
-#define BTN_B_CODE  304
-#define BTN_X_CODE  307
-#define BTN_Y_CODE  308
+#define BTN_A_CODE  304
+#define BTN_B_CODE  305
+#define BTN_X_CODE  308
+#define BTN_Y_CODE  307
 #define BTN_L_CODE  310
 #define BTN_R_CODE  311
 #define BTN_L2_CODE 312

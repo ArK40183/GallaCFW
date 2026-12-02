@@ -228,7 +228,7 @@ If the log shows software GL, fixing it means getting the GPU going (the DTB nee
   kernel. The launcher doesn't use it (CPU-rendered into fbdev), so the menu is unaffected. Without vsync on
   fbdev, fast scrolling can tear a little.
 - Updates replace only the kernel/OS and DTB; U-Boot and the SPL are still flashed by hand.
-- RetroArch button codes are the standard Linux `BTN_*` values (A=BTN_EAST, B=BTN_SOUTH, Select/Start
+- RetroArch button codes are the standard Linux `BTN_*` values (Nintendo layout: A=right button `304`, B=bottom `305`, X=top `308`, Y=left `307`, Select/Start
   `314`/`315`, D-pad `544`-`547`); edit `br2-external/board/rg-rotate/overlay/etc/galla/retroarch.cfg`
   if your physical layout differs.
 
