@@ -85,7 +85,7 @@ setup() {
 		case "$dir" in ''|\#*) continue ;; esac
 		mkdir -p "$MNT/roms/$dir"
 	done < /etc/galla/cores.conf
-	mkdir -p "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
+	mkdir -p "$MNT/galla/saves" "$MNT/galla/system" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 

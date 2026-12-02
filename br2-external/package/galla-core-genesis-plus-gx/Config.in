@@ -1,0 +1,6 @@
+config BR2_PACKAGE_GALLA_CORE_GENESIS_PLUS_GX
+	bool "galla-core-genesis-plus-gx"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Libretro Genesis Plus GX core: Mega Drive / Genesis, Master System,
+	  Game Gear, SG-1000 and Sega CD.

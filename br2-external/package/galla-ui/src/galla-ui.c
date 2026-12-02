@@ -84,7 +84,12 @@ static const char *const DEFAULT_CORES =
 	"ngp|Neo Geo Pocket|NGP|mednafen_ngp_libretro.so|.ngp .zip\n"
 	"gbc|Game Boy Color|GBC|gambatte_libretro.so|.gbc .zip\n"
 	"gb|Game Boy|GB|gambatte_libretro.so|.gb .zip\n"
-	"gba|Game Boy Advance|GBA|mgba_libretro.so|.gba .zip\n";
+	"gba|Game Boy Advance|GBA|mgba_libretro.so|.gba .zip\n"
+	"md|Mega Drive / Genesis|MD|genesis_plus_gx_libretro.so|.md .gen .smd .bin .zip\n"
+	"sms|Master System|SMS|genesis_plus_gx_libretro.so|.sms .zip\n"
+	"gg|Game Gear|GG|genesis_plus_gx_libretro.so|.gg .zip\n"
+	"sg|SG-1000|SG|genesis_plus_gx_libretro.so|.sg .zip\n"
+	"segacd|Sega CD|SCD|genesis_plus_gx_libretro.so|.cue .chd .iso .zip\n";
 
 static void parse_cores(const char *text)
 {

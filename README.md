@@ -1,7 +1,7 @@
 # GallaOS (GallaCFW)
 
 Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance cores. Built entirely on
+a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance and Sega (Genesis Plus GX) cores. Built entirely on
 GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
@@ -18,7 +18,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
    ```
-   ROMS:/roms/{ngp,ngpc,gb,gbc,gba}     (one folder per system in cores.conf)
+   ROMS:/roms/{ngp,ngpc,gb,gbc,gba,md,sms,gg,sg,segacd}     (one folder per system in cores.conf)
    ROMS:/galla/{saves,states,covers,apps}
    ROMS:/update
    ```
@@ -44,11 +44,20 @@ macros are in `br2-external/external.mk`.
 | Game Boy Color | `roms/gbc` | `gambatte_libretro.so` | `galla-core-gambatte` |
 | Game Boy | `roms/gb` | `gambatte_libretro.so` | `galla-core-gambatte` |
 | Game Boy Advance | `roms/gba` | `mgba_libretro.so` | `galla-core-mgba` |
+| Mega Drive / Genesis | `roms/md` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
+| Master System | `roms/sms` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
+| Game Gear | `roms/gg` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
+| SG-1000 | `roms/sg` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
+| Sega CD | `roms/segacd` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 
 `board/rg-rotate/overlay/etc/galla/cores.conf` maps each system to its folder, menu name, core and extensions.
 The launcher's Explore Content menu, the ROM folder creation on first boot and `galla-session` all read that
 one file. To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`,
 set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
+
+Sega CD needs BIOS files you supply yourself, in `ROMS:/galla/system/`: `bios_CD_U.bin` (USA), `bios_CD_E.bin`
+(Europe) and `bios_CD_J.bin` (Japan). Cartridge systems need none. Put Sega CD games in `roms/segacd` as `.cue`
+(+ `.bin` tracks), `.chd` or `.iso`; the launcher lists the `.cue`/`.chd`/`.iso`, not the track files.
 
 The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk` (upstream has no release tags, and
 Buildroot's git downloader cannot fetch a bare branch name like `master`). Bump the hash to update the core.
@@ -109,7 +118,7 @@ below that:
 
 | Tile | Opens |
 | --- | --- |
-| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB, GBA), with cover preview |
+| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB, GBA, MD, SMS, GG, SG, SCD), with cover preview |
 | Collection | your favourites (press **X** on any game to add/remove) |
 | History | recently played games |
 | Applications | `ROMS:/galla/apps/*.sh` launcher scripts |
