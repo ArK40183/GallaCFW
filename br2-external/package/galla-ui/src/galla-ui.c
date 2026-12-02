@@ -971,6 +971,10 @@ static void build(void)
 		add_item("Device", "RG Rotate", 0);
 		add_item("SoC", "Unisoc T618", 0);
 		add_item("Version", "GallaOS " GALLA_VERSION, 0);
+		if (!read_file("/etc/galla-release", buf, sizeof(buf))) {
+			buf[strcspn(buf, "\r\n")] = 0;
+			if (*buf) add_item("Build", buf, 0);
+		}
 		add_item("Kernel", u.release, 0);
 		add_item("Arch", u.machine, 0);
 		meminfo(&tot, &av);
