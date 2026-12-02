@@ -26,7 +26,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    internal eMMC is safe.
 4. `S35galla-update` applies `ROMS:/update/update.tar` if one is there (see [Updating](#updating)) and reboots.
 5. `galla-session` starts `galla-ui`, the launcher. Picking a game starts RetroArch with the
-   core for that system (see [Cores](#cores)); **Select + Start** quits back to the launcher.
+   core for that system (see [Cores](#cores)); **Menu + Select** quits back to the launcher.
 
 Put ROMs in the matching folder on the card's ROMS drive from a PC: `.ngp` in `roms/ngp`, `.ngc`/`.ngpc` in
 `roms/ngpc`, `.gb` in `roms/gb`, `.gbc` in `roms/gbc` (`.zip` works in any of them).
@@ -131,7 +131,7 @@ below that:
 Game lists keep the list on the left and a cover panel (cover, wrapped title, system, play count) on the
 right; long titles scroll in the selected row.
 
-Controls: D-pad moves, **A** selects, **B** goes back, **X** toggles favourite. In a game, **Select + Start** returns to the launcher.
+Controls: D-pad moves, **A** selects, **B** goes back, **X** toggles favourite. In a game, **Menu + Select** returns to the launcher.
 Optional cover art: `ROMS:/galla/covers/<rom file name without extension>.png` (or `.jpg`); games without art get a generated card.
 Favourites, history and play counts live in `ROMS:/galla/{favourites,history,activity}`.
 
