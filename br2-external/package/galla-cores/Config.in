@@ -8,5 +8,6 @@ source "$BR2_EXTERNAL_GALLA_PATH/package/galla-core-ngp/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-core-gambatte/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-core-mgba/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-core-genesis-plus-gx/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/galla-core-wswan/Config.in"
 
 endmenu

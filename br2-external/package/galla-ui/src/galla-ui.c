@@ -89,7 +89,9 @@ static const char *const DEFAULT_CORES =
 	"sms|Master System|SMS|genesis_plus_gx_libretro.so|.sms .zip\n"
 	"gg|Game Gear|GG|genesis_plus_gx_libretro.so|.gg .zip\n"
 	"sg|SG-1000|SG|genesis_plus_gx_libretro.so|.sg .zip\n"
-	"segacd|Sega CD|SCD|genesis_plus_gx_libretro.so|.cue .chd .iso .zip\n";
+	"segacd|Sega CD|SCD|genesis_plus_gx_libretro.so|.cue .chd .iso .zip\n"
+	"wsc|WonderSwan Color|WSC|mednafen_wswan_libretro.so|.wsc .zip\n"
+	"ws|WonderSwan|WS|mednafen_wswan_libretro.so|.ws .pc2 .zip\n";
 
 static void parse_cores(const char *text)
 {

@@ -1,7 +1,7 @@
 # GallaOS (GallaCFW)
 
 Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance and Sega (Genesis Plus GX) cores. Built entirely on
+a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance Sega (Genesis Plus GX) and WonderSwan / Color cores. Built entirely on
 GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
@@ -18,7 +18,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
    ```
-   ROMS:/roms/{ngp,ngpc,gb,gbc,gba,md,sms,gg,sg,segacd}     (one folder per system in cores.conf)
+   ROMS:/roms/{ngp,ngpc,gb,gbc,gba,md,sms,gg,sg,segacd,wsc,ws}     (one folder per system in cores.conf)
    ROMS:/galla/{saves,states,covers,apps}
    ROMS:/update
    ```
@@ -49,6 +49,8 @@ macros are in `br2-external/external.mk`.
 | Game Gear | `roms/gg` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 | SG-1000 | `roms/sg` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 | Sega CD | `roms/segacd` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
+| WonderSwan Color | `roms/wsc` | `mednafen_wswan_libretro.so` | `galla-core-wswan` |
+| WonderSwan | `roms/ws` | `mednafen_wswan_libretro.so` | `galla-core-wswan` |
 
 `board/rg-rotate/overlay/etc/galla/cores.conf` maps each system to its folder, menu name, core and extensions.
 The launcher's Explore Content menu, the ROM folder creation on first boot and `galla-session` all read that
@@ -118,7 +120,7 @@ below that:
 
 | Tile | Opens |
 | --- | --- |
-| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB, GBA, MD, SMS, GG, SG, SCD), with cover preview |
+| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB, GBA, MD, SMS, GG, SG, SCD, WSC, WS), with cover preview |
 | Collection | your favourites (press **X** on any game to add/remove) |
 | History | recently played games |
 | Applications | `ROMS:/galla/apps/*.sh` launcher scripts |
