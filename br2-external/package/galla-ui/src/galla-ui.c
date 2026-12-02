@@ -418,8 +418,6 @@ enum { A_NONE, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_OK, A_BACK, A_X };
 #define BTN_SEL_CODE 314
 #define BTN_STA_CODE 315
 #define BTN_MNU_CODE 316
-#define BTN_L3_CODE 317
-#define BTN_R3_CODE 318
 
 static int evfd[16], nevfd;
 static Uint32 last_evscan;
@@ -1429,7 +1427,6 @@ static void draw_tester(void)
 		{ BTN_A_CODE, "A" }, { BTN_B_CODE, "B" }, { BTN_X_CODE, "X" }, { BTN_Y_CODE, "Y" },
 		{ BTN_L_CODE, "L1" }, { BTN_R_CODE, "R1" }, { BTN_L2_CODE, "L2" }, { BTN_R2_CODE, "R2" },
 		{ BTN_SEL_CODE, "Select" }, { BTN_STA_CODE, "Start" }, { BTN_MNU_CODE, "Menu" },
-		{ BTN_L3_CODE, "L3" }, { BTN_R3_CODE, "R3" },
 	};
 	const int n = sizeof(B) / sizeof(*B), cols = 4, cw = 52, chh = 20, gap = 6;
 	int x0 = (LW - (cols * cw + (cols - 1) * gap)) / 2, y0 = 32;
@@ -1440,7 +1437,7 @@ static void draw_tester(void)
 		else { pshadow(x, y, cw, chh, 110); pbox(x, y, cw, chh, K_PANEL, K_REDM); }
 		text(B[i].name, 1, on ? K_WHITE : K_DIM, x + cw / 2, y + 6 + (on ? 2 : 0), T_C, 255);
 	}
-	text("Hold Select + Start to exit", 1, K_DIM, LW / 2, y0 + 5 * (chh + gap) + 8, T_C, 255);
+	text("Hold Select + Start to exit", 1, K_DIM, LW / 2, y0 + 4 * (chh + gap) + 8, T_C, 255);
 }
 
 /* ------------------------------------------------------------- dialogs */

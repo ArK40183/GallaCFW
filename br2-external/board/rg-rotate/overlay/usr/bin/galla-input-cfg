@@ -13,13 +13,27 @@
 SYS="${GALLA_SYS_INPUT:-/sys/class/input}"
 BPL="${GALLA_BITS_PER_LONG:-64}"
 
-# stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
+# stdin: sysfs capabilities/abs -> prints 1 if the pad has an ABS_HAT0X/ABS_HAT0Y hat (bits 16+17), else 0
+hat_of() {
+	awk '{ s = $NF } END {
+		l = length(s); v = (l > 4) ? index("0123456789abcdef", tolower(substr(s, l - 4, 1))) - 1 : -1
+		print (v >= 0 && v % 4 == 3) ? 1 : 0 }'
+}
+
+# $1 = 1 if the pad has a hat. stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
 binds() {
-	awk -v bpl="$BPL" '
+	awk -v bpl="$BPL" -v hat="${1:-0}" '
 	BEGIN {
-		nb = split("a:304 b:305 x:308 y:307 l:310 r:311 l2:312 r2:313 l3:317 r3:318 " \
+		# Pad buttons (input_player1_<name>_btn). This pad has no analog sticks, so no L3/R3 and no axes.
+		# Names starting with "hk_" are RetroArch hotkeys (input_<name>_btn); they only fire while Menu is held.
+		nb = split("a:304 b:305 x:308 y:307 l:310 r:311 l2:312 r2:313 " \
 			"select:314 start:315 up:544 down:545 left:546 right:547 " \
-			"enable_hotkey:316 exit_emulator:314", B, " ")
+			"hk_enable_hotkey:316 hk_exit_emulator:314 hk_menu_toggle:315 " \
+			"hk_save_state:311 hk_load_state:310 " \
+			"hk_state_slot_increase:547 hk_state_slot_decrease:546 " \
+			"hk_hold_fast_forward:313 hk_rewind:312 " \
+			"hk_screenshot:308 hk_pause_toggle:305", B, " ")
+		split("h0up h0down h0left h0right", HAT, " ")
 	}
 	{
 		for (i = 1; i <= NF; i++) {
@@ -41,8 +55,10 @@ binds() {
 		for (i = 1; i <= nb; i++) {
 			split(B[i], kv, ":")
 			v = (kv[2] in idx) ? idx[kv[2]] : "nul"
-			if (kv[1] == "enable_hotkey" || kv[1] == "exit_emulator")
-				printf "input_%s_btn = \"%s\"\n", kv[1], v
+			# no BTN_DPAD_* keys but a hat axis: SDL reports the D-pad as hat 0
+			if (v == "nul" && hat == 1 && kv[2] >= 544 && kv[2] <= 547) v = HAT[kv[2] - 543]
+			if (kv[1] ~ /^hk_/)
+				printf "input_%s_btn = \"%s\"\n", substr(kv[1], 4), v
 			else
 				printf "input_player1_%s_btn = \"%s\"\n", kv[1], v
 		}
@@ -77,7 +93,9 @@ tag_joystick() {
 
 for d in "$SYS"/event*; do
 	[ -r "$d/device/capabilities/key" ] || continue
-	out="$(binds < "$d/device/capabilities/key")" || continue
+	hat=0
+	[ -r "$d/device/capabilities/abs" ] && hat="$(hat_of < "$d/device/capabilities/abs")"
+	out="$(binds "$hat" < "$d/device/capabilities/key")" || continue
 	echo "galla-input-cfg: gamepad $(cat "$d/device/name" 2>/dev/null) ($(basename "$d"))" >&2
 	[ -z "$GALLA_SYS_INPUT" ] && tag_joystick "/dev/input/$(basename "$d")" "$d"
 	echo "$out"

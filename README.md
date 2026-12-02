@@ -277,6 +277,38 @@ RetroArch is built with SDL2 (`--enable-sdl2`) and `retroarch.cfg` sets `input_j
 KMS/GL and audio ALSA. The same generated binds are used, since SDL numbers evdev buttons in the same order as the old
 udev driver. Check `retroarch-last.log` for the `[SDL]`/joypad lines after a game.
 
+#### Button map (sdl2 index = position in the pad's key bitmap)
+
+The pad has 15 inputs: D-pad, A/B/X/Y, L1/R1/L2/R2, Select, Start, Menu. **There are no analog sticks**, so there are
+no axes and no L3/R3; nothing is bound for them.
+
+| Button | evdev | SDL2 idx | RetroPad bind |
+|---|---|---|---|
+| A / B | 304 / 305 | 0 / 1 | `a_btn` / `b_btn` |
+| Y / X | 307 / 308 | 2 / 3 | `y_btn` / `x_btn` |
+| L1 / R1 | 310 / 311 | 4 / 5 | `l_btn` / `r_btn` |
+| L2 / R2 | 312 / 313 | 6 / 7 | `l2_btn` / `r2_btn` |
+| Select / Start | 314 / 315 | 8 / 9 | `select_btn` / `start_btn` |
+| Menu | 316 | 10 | hotkey enable (hold) |
+| D-pad U/D/L/R | 544-547 | 11-14 | `up/down/left/right_btn` |
+
+Hotkeys, all while **holding Menu**:
+
+| Menu + | Action |
+|---|---|
+| Select | Exit emulator |
+| Start | Open the RetroArch menu |
+| R1 / L1 | Save state / Load state |
+| D-pad Right / Left | State slot +1 / -1 |
+| R2 (hold) | Fast-forward |
+| L2 (hold) | Rewind (only works if rewind is enabled in RetroArch settings) |
+| X | Screenshot |
+| B | Pause |
+
+Indices assume the pad reports all 15 buttons; a missing one shifts the later numbers (the script recomputes them) and
+that bind becomes `nul`. If the pad has no `BTN_DPAD_*` keys but does have an `ABS_HAT0` axis, the D-pad (and the slot
+hotkeys) are bound to `h0up/h0down/h0left/h0right` automatically.
+
 If everything works **except the D-pad**, SDL is probably exposing `BTN_DPAD_*` as a hat instead of buttons. Without
 rebuilding, put this in `ROMS:/galla/retroarch-user.cfg`:
 
