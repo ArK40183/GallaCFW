@@ -1,7 +1,8 @@
 /* galla-display: boot logo + updater progress bar, drawn straight to /dev/fb0.
  *
  *   galla-display            paint the boot logo (started first thing by inittab)
- *   galla-display bar <n>    progress bar on top of it, n = 0-100 or "fail"
+ *   galla-display bar <n>    progress bar on top of it, n = 0-100 or "fail";
+ *                            an "Updating..." label (or "Update failed") sits right above the bar
  *
  * The logo is the launcher's look: a 240x240 logical canvas (red/black dithered
  * gradient, 5x7 pixel font) integer-scaled to the panel. To use your own art,
@@ -245,6 +246,37 @@ static int logo(void)
 	return 0;
 }
 
+/* label text straight to the framebuffer, same 5x9 pixel font as the logo; sc = px per font pixel */
+static void fb_text(struct fbi *f, const char *s, int sc, int x, int y, Rgb c)
+{
+	for (; *s; s++, x += PXF_ADV * sc) {
+		int g = (unsigned char)*s - 32;
+		if (g < 0 || g >= PXF_NGLYPH) g = '?' - 32;
+		for (int gy = 0; gy < PXF_H; gy++)
+			for (int gx = 0; gx < PXF_W; gx++)
+				if (px_font[g][gy] & (0x10 >> gx))
+					put_rect(f, x + gx * sc, y + gy * sc, sc, sc, c.r, c.g, c.b);
+	}
+}
+
+/* centred label on a dark plate just above the bar (bar_top = top edge of the bar's backing).
+ * The plate always has the width of the longest label so a redraw fully covers the previous text. */
+static void bar_label(struct fbi *f, const char *msg, int bar_top)
+{
+	static const char *const longest = "Update failed";
+	int xres = (int)f->var.xres, yres = (int)f->var.yres;
+	int sc = xres / LW < yres / LH ? xres / LW : yres / LH;
+	if (sc < 1) sc = 1;
+
+	int pad = 2 * sc, gap = 2 * sc;
+	int pw = text_w(longest, sc, 0) + 2 * pad, ph = PXF_H * sc + 2 * pad;
+	int px = (xres - pw) / 2, py = bar_top - gap - ph;
+	if (py < 0) return;
+
+	put_rect(f, px, py, pw, ph, 0x20, 0x00, 0x06);
+	fb_text(f, msg, sc, (xres - text_w(msg, sc, 0)) / 2, py + pad, C_WHITE);
+}
+
 /* progress bar in the lower part of the screen, used by the updater */
 static int bar(const char *arg)
 {
@@ -261,6 +293,7 @@ static int bar(const char *arg)
 	if (h < 8) h = 8;
 	int x = ((int)f.var.xres - w) / 2, y = (int)f.var.yres * 5 / 6 - h / 2;
 	put_rect(&f, x - bw - 2, y - bw - 2, w + 2 * (bw + 2), h + 2 * (bw + 2), 0x20, 0x00, 0x06);
+	bar_label(&f, fail ? "Update failed" : "Updating...", y - bw - 2);
 	put_rect(&f, x, y, w, h, 0x4a, 0x08, 0x12);
 	if (fail) put_rect(&f, x, y, w, h, 0xff, 0x70, 0x78);
 	else put_rect(&f, x, y, w * pct / 100, h, 0xe8, 0x28, 0x34);

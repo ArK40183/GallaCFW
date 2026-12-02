@@ -91,7 +91,7 @@ the same file locally). It replaces the kernel + embedded OS (`Image`) and DTB o
 you can update a card without reflashing it:
 
 1. Copy `update.tar` to `ROMS:/update/update.tar` (the folder is created on boot).
-2. Reboot the device. A progress bar shows under the boot logo while it applies, then it reboots by itself.
+2. Reboot the device. An "Updating..." label and a progress bar show under the boot logo while it applies, then it reboots by itself.
 
 The tar holds only `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. On boot `S35galla-update`
 rejects anything else, checks the checksums and that `Image` is an arm64 kernel, makes sure there is room, and
