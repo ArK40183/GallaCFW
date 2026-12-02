@@ -241,3 +241,8 @@ make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
 UBOOT_IMG=/path/to/uboot_dhtb.img scripts/make-sdcard.sh out/images galla-sdcard.img
 scripts/make-update.sh out/images update.tar          # optional: OTA tar for ROMS:/update/
 ```
+
+## License
+
+GallaOS's own code (the launcher, splash/watchdog, session scripts, Buildroot packages and configuration in this
+repository) is released under the [MIT License](LICENSE).
