@@ -11,7 +11,9 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 ## How it boots
 
 1. Kernel boots with the whole OS as an initramfs embedded in the `Image` (RAM only).
-2. `galla-watchdog` feeds the hardware watchdogs; `galla-display` puts the Galla splash on the panel.
+2. The very first things in `/etc/inittab` (right after mounting `/proc`, `/sys` and `/dev`) start `galla-display`,
+   which waits for `/dev/fb0` (polling every 20ms) and paints the boot logo the moment the display driver is up,
+   long before the rest of the init scripts run. `galla-watchdog` feeds the hardware watchdogs.
 3. **First ever boot:** `S30galla-roms` finds the SD card (the disk whose GPT has a partition named
    `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
@@ -29,6 +31,26 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 
 Put `.ngp`, `.ngc`, `.ngpc` (or `.zip`) files on the card's ROMS drive from a PC.
 
+## Boot logo
+
+The logo is drawn by `galla-display` (`br2-external/package/galla-display`), started from `inittab` before any
+init script, so it appears as soon as the kernel's display driver registers `/dev/fb0`. By default it is the
+launcher's look: the red/black dithered gradient with **GALLA** in the built-in pixel font. It is drawn on the same
+240x240 canvas and integer-scaled (3x on the Rotate).
+
+To use your own image, put a binary PPM (`P6`, 8-bit) at
+`br2-external/board/rg-rotate/overlay/usr/share/galla/bootlogo.ppm`. It is shown centred, scaled by the largest
+whole number that fits, on black. For crisp results make it 240x240 (or 720x720 for the Rotate) and keep it
+under about 1.7 MB; e.g. `convert logo.png -resize 240x240 -depth 8 bootlogo.ppm`. The progress bar for updates
+is drawn near the bottom edge, so keep that area free.
+
+Preview the default logo on a PC: `br2-external/package/galla-display/tests/preview.sh <outdir>` writes
+`logo.ppm` (and `logo.png` with Pillow).
+
+Anything before init (U-Boot and the kernel's own startup) is outside Galla's control, so the logo can't appear
+earlier than the display driver. The kernel cmdline in `make-sdcard.sh` includes `vt.global_cursor_default=0`
+to keep the text cursor off the panel; it only changes on a freshly written card image, not via `update.tar`.
+
 ## Updating
 
 Every CI build also publishes `update.tar` next to the full SD card image (`scripts/make-update.sh` makes
@@ -36,7 +58,7 @@ the same file locally). It replaces the kernel + embedded OS (`Image`) and DTB o
 you can update a card without reflashing it:
 
 1. Copy `update.tar` to `ROMS:/update/update.tar` (the folder is created on boot).
-2. Reboot the device. A progress bar shows on the splash while it applies, then it reboots by itself.
+2. Reboot the device. A progress bar shows under the boot logo while it applies, then it reboots by itself.
 
 The tar holds only `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. On boot `S35galla-update`
 rejects anything else, checks the checksums and that `Image` is an arm64 kernel, makes sure there is room, and
