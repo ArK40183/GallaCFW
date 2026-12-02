@@ -12,11 +12,15 @@ on:
       buildroot_version:
         description: "Buildroot release"
         default: "2025.02.12"
+      uboot_url:
+        description: "URL of a DHTB-wrapped RG Rotate U-Boot (written to the card's 'uboot' partition)"
+        default: "https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img"
 
 env:
   BUILDROOT_VERSION: ${{ inputs.buildroot_version || '2025.02.12' }}
   KERNEL_REPO: ${{ inputs.kernel_repo || 'https://github.com/beebono/linux-mainline-sprd.git' }}
   KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
+  UBOOT_URL: ${{ inputs.uboot_url || 'https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img' }}
 
 permissions:
   contents: write
@@ -40,6 +44,14 @@ jobs:
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
             cpio unzip rsync file wget curl git python3 perl \
             mtools dosfstools fdisk device-tree-compiler
+
+      - name: Fetch U-Boot for the SD card's uboot partition
+        run: |
+          # Fail fast (before the multi-hour build) if this is unavailable.
+          curl -fL --retry 3 -o uboot.img "$UBOOT_URL"
+          test -s uboot.img
+          [ "$(head -c4 uboot.img)" = "DHTB" ] || echo "::warning::uboot.img has no DHTB header"
+          sha256sum uboot.img
 
       - name: Cache Buildroot downloads
         uses: actions/cache@v4
@@ -95,7 +107,7 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
           test -s out/images/rootfs.cpio.gz
           cp out/images/rootfs.cpio.gz artifacts/
-          bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
+          UBOOT_IMG="$PWD/uboot.img" bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
           gzip -9 artifacts/galla-sdcard.img
           (cd artifacts && sha256sum * > SHA256SUMS)
           ls -lh artifacts
