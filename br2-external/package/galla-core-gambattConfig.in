@@ -1,5 +1,0 @@
-config BR2_PACKAGE_GALLA_CORE_GAMBATTE
-	bool "galla-core-gambatte"
-	depends on BR2_INSTALL_LIBSTDCPP
-	help
-	  Libretro Game Boy / Game Boy Color core (gambatte).
