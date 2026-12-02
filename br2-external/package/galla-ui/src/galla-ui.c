@@ -965,6 +965,7 @@ static void build(void)
 		snprintf(buf, sizeof(buf), "%d", ngames);
 		add_item(SYS_NAME_ALL, buf, SYS_ALL);
 		for (int s = 0; s < nsys; s++) {
+			if (!cnt[s]) continue;               /* only systems that have games; All Games always stays */
 			snprintf(buf, sizeof(buf), "%d", cnt[s]);
 			add_item(systems[s].name, buf, s);
 		}
