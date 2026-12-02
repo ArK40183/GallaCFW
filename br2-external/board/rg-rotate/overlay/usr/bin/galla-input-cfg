@@ -1,0 +1,87 @@
+#!/bin/sh
+# galla-input-cfg: print RetroArch gamepad binds for this device on stdout.
+#
+# galla-ui reads raw evdev key codes (BTN_SOUTH = 304 ...), but RetroArch's udev joypad driver
+# does NOT: it numbers the buttons a pad actually has 0,1,2,... in key-code order, so a bind of
+# "304" never matches anything. This reads the pad's key bitmap from sysfs, works out that
+# numbering, and emits the binds. It also makes sure udev tags the pad ID_INPUT_JOYSTICK=1,
+# because the driver ignores devices without it (a pure-key gamepad usually lacks the tag).
+#
+# exit 0 = binds printed, 1 = no gamepad found. Diagnostics go to stderr.
+# GALLA_SYS_INPUT / GALLA_BITS_PER_LONG exist so this can be tested off-device.
+
+SYS="${GALLA_SYS_INPUT:-/sys/class/input}"
+BPL="${GALLA_BITS_PER_LONG:-64}"
+
+# stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
+binds() {
+	awk -v bpl="$BPL" '
+	BEGIN {
+		nb = split("a:304 b:305 x:308 y:307 l:310 r:311 l2:312 r2:313 l3:317 r3:318 " \
+			"select:314 start:315 up:544 down:545 left:546 right:547 " \
+			"enable_hotkey:316 exit_emulator:314", B, " ")
+	}
+	{
+		for (i = 1; i <= NF; i++) {
+			w = NF - i; s = $i; l = length(s)
+			for (p = 0; p < l; p++) {
+				v = index("0123456789abcdef", tolower(substr(s, l - p, 1))) - 1
+				if (v < 0) continue
+				for (b = 0; b < 4; b++)
+					if (int(v / (2 ^ b)) % 2 == 1) set[w * bpl + p * 4 + b] = 1
+			}
+		}
+	}
+	END {
+		if (!(304 in set || 305 in set || 544 in set || 546 in set)) exit 1
+		# same order the kernel joydev / RetroArch use: BTN_JOYSTICK.. first, then BTN_MISC..
+		n = 0
+		for (c = 288; c < 768; c++) if (c in set) idx[c] = n++
+		for (c = 256; c < 288; c++) if (c in set) idx[c] = n++
+		for (i = 1; i <= nb; i++) {
+			split(B[i], kv, ":")
+			v = (kv[2] in idx) ? idx[kv[2]] : "nul"
+			if (kv[1] == "enable_hotkey" || kv[1] == "exit_emulator")
+				printf "input_%s_btn = \"%s\"\n", kv[1], v
+			else
+				printf "input_player1_%s_btn = \"%s\"\n", kv[1], v
+		}
+	}'
+}
+
+has_joy_tag() { udevadm info -q property -n "$1" 2>/dev/null | grep -q '^ID_INPUT_JOYSTICK=1'; }
+
+tag_joystick() {
+	node="$1"; d="$2"
+	has_joy_tag "$node" && return 0
+	name="$(sed 's/"/\\"/g' "$d/device/name" 2>/dev/null)"
+	if [ -n "$name" ]; then
+		mkdir -p /run/udev/rules.d
+		printf 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="%s", ENV{ID_INPUT_JOYSTICK}="1"\n' "$name" \
+			> /run/udev/rules.d/90-galla-pad.rules
+		udevadm control --reload 2>/dev/null
+		udevadm trigger --action=change --subsystem-match=input 2>/dev/null
+		udevadm settle --timeout=3 2>/dev/null
+		has_joy_tag "$node" && return 0
+	fi
+	# udevd missing or too slow: write the udev database entry the joypad driver looks for
+	devno="$(cat "$d/dev" 2>/dev/null)"
+	if [ -n "$devno" ] && [ -w /run ]; then
+		mkdir -p /run/udev/data
+		f="/run/udev/data/c$devno"
+		[ -f "$f" ] || echo "I:1" > "$f"
+		grep -q '^E:ID_INPUT_JOYSTICK=1' "$f" || printf 'E:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n' >> "$f"
+	fi
+	return 0
+}
+
+for d in "$SYS"/event*; do
+	[ -r "$d/device/capabilities/key" ] || continue
+	out="$(binds < "$d/device/capabilities/key")" || continue
+	echo "galla-input-cfg: gamepad $(cat "$d/device/name" 2>/dev/null) ($(basename "$d"))" >&2
+	[ -z "$GALLA_SYS_INPUT" ] && tag_joystick "/dev/input/$(basename "$d")" "$d"
+	echo "$out"
+	exit 0
+done
+echo "galla-input-cfg: no gamepad found under $SYS" >&2
+exit 1

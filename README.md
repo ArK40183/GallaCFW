@@ -1,8 +1,6 @@
 # GallaOS (GallaCFW)
 
-Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance Sega (Genesis Plus GX) and WonderSwan / Color cores. Built entirely on
-GitHub Actions.
+Galla CFW is a minimal Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618)
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
@@ -228,9 +226,11 @@ If the log shows software GL, fixing it means getting the GPU going (the DTB nee
   kernel. The launcher doesn't use it (CPU-rendered into fbdev), so the menu is unaffected. Without vsync on
   fbdev, fast scrolling can tear a little.
 - Updates replace only the kernel/OS and DTB; U-Boot and the SPL are still flashed by hand.
-- RetroArch button codes are the standard Linux `BTN_*` values (Nintendo layout: A=right button `304`, B=bottom `305`, X=top `308`, Y=left `307`, Select/Start
-  `314`/`315`, D-pad `544`-`547`); edit `br2-external/board/rg-rotate/overlay/etc/galla/retroarch.cfg`
-  if your physical layout differs.
+- RetroArch's udev joypad driver numbers a pad's buttons 0, 1, 2... rather than using raw `BTN_*` codes, so the binds are generated at
+  launch by `/usr/bin/galla-input-cfg` from the pad's real key bitmap (Nintendo layout: A=right button `304`, B=bottom `305`,
+  X=top `308`, Y=left `307`, Select/Start `314`/`315`, Menu `316` is the hotkey, D-pad `544`-`547`). It also tags the pad
+  `ID_INPUT_JOYSTICK` for udev, which the driver requires. To change the layout edit the code table in that script. The generated
+  binds and any detection message are copied to `ROMS:/galla/retroarch-last.log` after each game.
 
 ## Local build
 
