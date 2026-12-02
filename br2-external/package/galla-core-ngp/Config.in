@@ -1,0 +1,5 @@
+config BR2_PACKAGE_GALLA_CORE_NGP
+	bool "galla-core-ngp"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Libretro Neo Geo Pocket / Neo Geo Pocket Color core (beetle-ngp).
