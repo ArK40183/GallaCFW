@@ -1,12 +1,12 @@
 include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*.mk))
 
-# Shared recipe for libretro cores (package/galla-core-*). Defined here rather
+# Shared recipe for libretro cores (package/galla-core-*). $(1) = makefile name (default Makefile). Defined here rather
 # than in a package .mk because Buildroot names a package after the directory of
 # the .mk that calls generic-package, so such files must stay self-contained.
 define GALLA_LIBRETRO_BUILD
 	$(TARGET_MAKE_ENV) \
 		CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)" \
-		$(MAKE) -C $(@D) platform=unix CC="$(TARGET_CC)" CXX="$(TARGET_CXX)"
+		$(MAKE) -C $(@D) -f $(or $(1),Makefile) platform=unix CC="$(TARGET_CC)" CXX="$(TARGET_CXX)"
 endef
 
 # $(1) = core file name, e.g. gambatte_libretro.so

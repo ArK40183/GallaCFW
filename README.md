@@ -1,6 +1,8 @@
 # GallaOS (GallaCFW)
 
 Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
+a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance cores. Built entirely on
+GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
@@ -16,7 +18,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
    `GALLA`), moves the backup GPT to the end of the card, creates a `ROMS` partition in all the free space,
    formats it FAT32 with the label **ROMS**, and creates:
    ```
-   ROMS:/roms/{ngp,ngpc,gb,gbc}     (one folder per system in cores.conf)
+   ROMS:/roms/{ngp,ngpc,gb,gbc,gba}     (one folder per system in cores.conf)
    ROMS:/galla/{saves,states,covers,apps}
    ROMS:/update
    ```
@@ -41,14 +43,15 @@ macros are in `br2-external/external.mk`.
 | Neo Geo Pocket | `roms/ngp` | `mednafen_ngp_libretro.so` | `galla-core-ngp` |
 | Game Boy Color | `roms/gbc` | `gambatte_libretro.so` | `galla-core-gambatte` |
 | Game Boy | `roms/gb` | `gambatte_libretro.so` | `galla-core-gambatte` |
+| Game Boy Advance | `roms/gba` | `mgba_libretro.so` | `galla-core-mgba` |
 
 `board/rg-rotate/overlay/etc/galla/cores.conf` maps each system to its folder, menu name, core and extensions.
 The launcher's Explore Content menu, the ROM folder creation on first boot and `galla-session` all read that
 one file. To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`,
 set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
 
-The gambatte package tracks upstream `master` (it has no release tags); pin a commit in
-`galla-core-gambatte.mk` for reproducible builds.
+The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk` (upstream has no release tags, and
+Buildroot's git downloader cannot fetch a bare branch name like `master`). Bump the hash to update the core.
 
 ## Boot logo
 
@@ -106,7 +109,7 @@ below that:
 
 | Tile | Opens |
 | --- | --- |
-| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB), with cover preview |
+| Explore Content | All Games plus one entry per system in `cores.conf` (NGPC, NGP, GBC, GB, GBA), with cover preview |
 | Collection | your favourites (press **X** on any game to add/remove) |
 | History | recently played games |
 | Applications | `ROMS:/galla/apps/*.sh` launcher scripts |

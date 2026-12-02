@@ -83,7 +83,8 @@ static const char *const DEFAULT_CORES =
 	"ngpc|Neo Geo Pocket Color|NGPC|mednafen_ngp_libretro.so|.ngc .ngpc .npc .zip\n"
 	"ngp|Neo Geo Pocket|NGP|mednafen_ngp_libretro.so|.ngp .zip\n"
 	"gbc|Game Boy Color|GBC|gambatte_libretro.so|.gbc .zip\n"
-	"gb|Game Boy|GB|gambatte_libretro.so|.gb .zip\n";
+	"gb|Game Boy|GB|gambatte_libretro.so|.gb .zip\n"
+	"gba|Game Boy Advance|GBA|mgba_libretro.so|.gba .zip\n";
 
 static void parse_cores(const char *text)
 {
