@@ -95,10 +95,24 @@ jobs:
           done < br2-external/configs/galla_defconfig
           exit $missing
 
+      - name: Ensure overlay scripts are executable
+        run: |
+          O=br2-external/board/rg-rotate/overlay
+          chmod 0755 $O/etc/init.d/S[0-9][0-9]galla-* $O/usr/bin/galla-*
+          ls -l $O/etc/init.d $O/usr/bin
+
       - name: Build
         run: |
           export BR2_DL_DIR="$PWD/dl"
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" -j"$(nproc)"
+
+      - name: Verify exec bits in the initramfs
+        run: |
+          zcat out/images/rootfs.cpio.gz | cpio -itv 2>/dev/null | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-' | tee perms.txt
+          [ -s perms.txt ] || { echo "::error::no galla files found in rootfs"; exit 1; }
+          if grep -v '^-rwx' perms.txt; then
+            echo "::error::some galla scripts are not executable in the rootfs"; exit 1
+          fi
 
       - name: Assemble artifacts
         run: |
