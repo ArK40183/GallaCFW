@@ -1,8 +1,6 @@
 # GallaOS (GallaCFW)
 
 Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
-a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color cores. Built entirely on
-GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
