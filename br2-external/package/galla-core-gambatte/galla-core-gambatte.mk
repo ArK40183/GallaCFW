@@ -1,6 +1,7 @@
-# Upstream publishes no release tags, so "master" is used. That builds but is
-# not reproducible: replace it with a commit hash once you have a build you like.
-GALLA_CORE_GAMBATTE_VERSION = master
+# Buildroot's git downloader needs a commit hash or tag; a branch name like
+# "master" fails ("Commit 'master' does not exist"). This is upstream master as
+# of 2026-05-15 (the commit FreeBSD's libretro-gambatte port packages).
+GALLA_CORE_GAMBATTE_VERSION = 3262c2aa4adae8dba4f6d51cdd931c15cb11569f
 GALLA_CORE_GAMBATTE_SITE = https://github.com/libretro/gambatte-libretro.git
 GALLA_CORE_GAMBATTE_SITE_METHOD = git
 GALLA_CORE_GAMBATTE_LICENSE = GPL-2.0
