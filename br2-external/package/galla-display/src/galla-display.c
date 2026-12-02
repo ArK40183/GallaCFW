@@ -1,4 +1,13 @@
-
+/* galla-display: boot logo + updater progress bar, drawn straight to /dev/fb0.
+ *
+ *   galla-display            paint the boot logo (started first thing by inittab)
+ *   galla-display bar <n>    progress bar on top of it, n = 0-100 or "fail"
+ *
+ * The logo is the launcher's look: a 240x240 logical canvas (red/black dithered
+ * gradient, 5x7 pixel font) integer-scaled to the panel. To use your own art,
+ * drop a binary PPM (P6, 255) at /usr/share/galla/bootlogo.ppm in the overlay;
+ * it is shown centred, integer-scaled to fit, on black.
+ */
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <stdio.h>
@@ -8,7 +17,112 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#define FILL 0xff
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#include "galla-pixel.h"
+#pragma GCC diagnostic pop
+
+#define LW 240
+#define LH 240
+#define LOGO_FILE "/usr/share/galla/bootlogo.ppm"
+
+typedef struct { unsigned char r, g, b; } Rgb;
+
+static const Rgb C_BLACK = { 8, 0, 3 };
+static const Rgb C_WHITE = { 255, 244, 244 };
+static const Rgb C_DIM   = { 216, 168, 172 };
+static const Rgb C_RED   = { 232, 40, 52 };
+static const Rgb C_REDL  = { 255, 112, 120 };
+
+/* ------------------------------------------------------------ logo art */
+
+static Rgb canvas[LW * LH];
+
+static void put(int x, int y, Rgb c)
+{
+	if (x >= 0 && x < LW && y >= 0 && y < LH) canvas[y * LW + x] = c;
+}
+
+static void fill(int x, int y, int w, int h, Rgb c)
+{
+	for (int j = 0; j < h; j++)
+		for (int i = 0; i < w; i++)
+			put(x + i, y + j, c);
+}
+
+static int text_w(const char *s, int sc, int bold)
+{
+	int n = (int)strlen(s);
+	return n ? n * (PXF_ADV + bold) * sc - sc : 0;
+}
+
+static void text(const char *s, int sc, int x, int y, Rgb c, int bold)
+{
+	for (; *s; s++, x += (PXF_ADV + bold) * sc) {
+		int g = (unsigned char)*s - 32;
+		if (g < 0 || g >= PXF_NGLYPH) g = '?' - 32;
+		for (int gy = 0; gy < PXF_H; gy++)
+			for (int gx = 0; gx < PXF_W; gx++)
+				if (px_font[g][gy] & (0x10 >> gx)) {
+					fill(x + gx * sc, y + gy * sc, sc, sc, c);
+					if (bold) fill(x + (gx + 1) * sc, y + gy * sc, sc, sc, c);
+				}
+	}
+}
+
+/* same black-to-red ordered-dithered diagonal gradient as the launcher */
+static void draw_background(void)
+{
+	static const Rgb ramp[6] = {
+		{ 6, 0, 2 }, { 24, 2, 7 }, { 46, 4, 12 }, { 76, 8, 18 }, { 112, 12, 26 }, { 150, 18, 34 },
+	};
+	static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+	for (int y = 0; y < LH; y++)
+		for (int x = 0; x < LW; x++) {
+			float f = 1.f - (x * 0.85f + y) / (LW * 0.85f + LH) * 1.55f;
+			float v = (f < 0.f ? 0.f : f > 1.f ? 1.f : f) * 5.f;
+			int lv = (int)v;
+			if (lv < 5 && (v - lv) * 16.f > bayer[y & 3][x & 3] + 0.5f) lv++;
+			canvas[y * LW + x] = ramp[lv];
+		}
+}
+
+static void draw_logo(void)
+{
+	const char *name = "GALLA", *sub = "NEO GEO POCKET";
+	int sc = 6, w = text_w(name, sc, 1), x = (LW - w) / 2, y = 80;
+
+	draw_background();
+	text(name, sc, x + 3, y + 3, C_BLACK, 1);                 /* hard drop shadow */
+	text(name, sc, x, y, C_WHITE, 1);
+	fill(x, y + 7 * sc + 8, w, 3, C_RED);
+	fill(x, y + 7 * sc + 8, w, 1, C_REDL);
+	text(sub, 1, (LW - text_w(sub, 1, 0)) / 2, y + 7 * sc + 18, C_DIM, 0);
+}
+
+/* binary PPM (P6, maxval 255) -> malloc'd pixels, or NULL */
+static Rgb *load_ppm(const char *path, int *w, int *h)
+{
+	FILE *f = fopen(path, "rb");
+	Rgb *px = NULL;
+	int v[3], n = 0, c;
+	if (!f) return NULL;
+	if (fgetc(f) != 'P' || fgetc(f) != '6') goto out;
+	while (n < 3 && (c = fgetc(f)) != EOF) {
+		if (c == '#') { while ((c = fgetc(f)) != EOF && c != '\n') ; continue; }
+		if (c >= '0' && c <= '9') { ungetc(c, f); if (fscanf(f, "%d", &v[n++]) != 1) goto out; }
+	}
+	if (n < 3 || v[0] < 1 || v[1] < 1 || v[0] > 4096 || v[1] > 4096 || v[2] != 255) goto out;
+	fgetc(f);                                                  /* the single whitespace after maxval */
+	px = malloc((size_t)v[0] * v[1] * sizeof(Rgb));
+	if (px && fread(px, sizeof(Rgb), (size_t)v[0] * v[1], f) != (size_t)v[0] * v[1]) { free(px); px = NULL; }
+	*w = v[0]; *h = v[1];
+out:
+	fclose(f);
+	return px;
+}
+
+/* ------------------------------------------------------------ console */
 
 static void quiet_console(void)
 {
@@ -17,6 +131,7 @@ static void quiet_console(void)
 	fd = open("/proc/sys/kernel/printk", O_WRONLY);
 	if (fd >= 0) { (void)!write(fd, "0 0 0 0\n", 8); close(fd); }
 
+	/* unbind fbcon so its cursor/redraws can't scribble over the logo */
 	for (int i = 0; i < 4; i++) {
 		char p[64];
 		snprintf(p, sizeof(p), "/sys/class/vtconsole/vtcon%d/bind", i);
@@ -25,100 +140,153 @@ static void quiet_console(void)
 	}
 }
 
-static int paint(void)
-{
+/* ------------------------------------------------------------ framebuffer */
+
+struct fbi {
+	int fd;
+	unsigned char *map;
 	struct fb_fix_screeninfo fix;
 	struct fb_var_screeninfo var;
-	void *map;
-	int fd = -1;
+};
 
-	for (int i = 0; i < 100 && fd < 0; i++) {	
-		fd = open("/dev/fb0", O_RDWR);
-		if (fd < 0)
-			usleep(200000);
+/* poll every 20ms so the logo goes up the moment the display driver registers */
+static int fb_open(struct fbi *f, int tries)
+{
+	f->fd = -1;
+	for (int i = 0; i < tries && f->fd < 0; i++) {
+		f->fd = open("/dev/fb0", O_RDWR);
+		if (f->fd < 0) usleep(20000);
 	}
-	if (fd < 0) {
-		perror("galla-display: /dev/fb0");
-		return -1;
-	}
-	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) || ioctl(fd, FBIOGET_VSCREENINFO, &var)) {
+	if (f->fd < 0) { perror("galla-display: /dev/fb0"); return -1; }
+	if (ioctl(f->fd, FBIOGET_FSCREENINFO, &f->fix) || ioctl(f->fd, FBIOGET_VSCREENINFO, &f->var)) {
 		perror("galla-display: FBIOGET");
+		close(f->fd);
 		return -1;
 	}
-	map = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (map == MAP_FAILED) {
-		unsigned char row[8192];
-		memset(row, FILL, sizeof(row));
-		lseek(fd, 0, SEEK_SET);
-		for (unsigned long n = 0; n < fix.smem_len; n += sizeof(row))
-			if (write(fd, row, sizeof(row)) < 0)
-				break;
-	} else {
-		memset(map, FILL, fix.smem_len);
-	}
-	var.yoffset = 0;
-	ioctl(fd, FBIOPAN_DISPLAY, &var);
-	fprintf(stderr, "galla-display: %ux%u %ubpp ready\n", var.xres, var.yres, var.bits_per_pixel);
-	close(fd);
+	f->map = mmap(NULL, f->fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, f->fd, 0);
+	if (f->map == MAP_FAILED) { perror("galla-display: mmap"); close(f->fd); return -1; }
 	return 0;
 }
 
-
-/* galla-display bar <0-100|fail>: progress bar on the splash, used by the updater */
-static void put_rect(unsigned char *map, const struct fb_fix_screeninfo *fix, const struct fb_var_screeninfo *var,
-		     int x, int y, int w, int h, unsigned r, unsigned g, unsigned b)
+static void fb_close(struct fbi *f)
 {
-	unsigned px = ((r >> (8 - var->red.length)) << var->red.offset) |
-		      ((g >> (8 - var->green.length)) << var->green.offset) |
-		      ((b >> (8 - var->blue.length)) << var->blue.offset);
-	for (int j = y; j < y + h && j < (int)var->yres; j++) {
-		unsigned *row = (unsigned *)(map + (size_t)j * fix->line_length) + x;
-		for (int i = 0; i < w && x + i < (int)var->xres; i++)
+	f->var.yoffset = 0;
+	ioctl(f->fd, FBIOPAN_DISPLAY, &f->var);
+	munmap(f->map, f->fix.smem_len);
+	close(f->fd);
+}
+
+static unsigned pack(const struct fb_var_screeninfo *v, unsigned r, unsigned g, unsigned b)
+{
+	return ((r >> (8 - v->red.length)) << v->red.offset) |
+	       ((g >> (8 - v->green.length)) << v->green.offset) |
+	       ((b >> (8 - v->blue.length)) << v->blue.offset);
+}
+
+static void put_rect(struct fbi *f, int x, int y, int w, int h, unsigned r, unsigned g, unsigned b)
+{
+	unsigned px = pack(&f->var, r, g, b);
+	for (int j = y; j < y + h && j < (int)f->var.yres; j++) {
+		unsigned *row = (unsigned *)(f->map + (size_t)j * f->fix.line_length) + x;
+		for (int i = 0; i < w && x + i < (int)f->var.xres; i++)
 			row[i] = px;
 	}
 }
 
+/* black borders, then src (sw x sh) nearest-neighbour scaled by the largest whole number that fits */
+static void blit(struct fbi *f, const Rgb *src, int sw, int sh)
+{
+	int xres = (int)f->var.xres, yres = (int)f->var.yres;
+	int S = xres / sw < yres / sh ? xres / sw : yres / sh;
+	if (S < 1) S = 1;
+	int xoff = (xres - sw * S) / 2, yoff = (yres - sh * S) / 2, cols = sw * S;
+	unsigned *row = malloc((size_t)cols * 4);
+	if (xoff < 0) xoff = 0;
+	if (yoff < 0) yoff = 0;
+	if (xoff + cols > xres) cols = xres - xoff;
+	if (!row) return;
+
+	memset(f->map, 0, f->fix.smem_len);
+	for (int y = 0; y < sh; y++) {
+		unsigned *d = row;
+		for (int x = 0; x < sw; x++) {
+			unsigned px = pack(&f->var, src[y * sw + x].r, src[y * sw + x].g, src[y * sw + x].b);
+			for (int k = 0; k < S; k++) *d++ = px;
+		}
+		for (int k = 0; k < S; k++) {
+			int dy = yoff + y * S + k;
+			if (dy >= yres) break;
+			memcpy(f->map + (size_t)dy * f->fix.line_length + (size_t)xoff * 4, row, (size_t)cols * 4);
+		}
+	}
+	free(row);
+}
+
+static int logo(void)
+{
+	struct fbi f;
+	Rgb *img;
+	int w = LW, h = LH;
+
+	if (fb_open(&f, 1000) < 0) return -1;      /* up to ~20s for the display driver */
+	if (f.var.bits_per_pixel != 32) {
+		memset(f.map, 0, f.fix.smem_len);
+		fprintf(stderr, "galla-display: %u bpp not supported, blank screen\n", f.var.bits_per_pixel);
+		fb_close(&f);
+		return 0;
+	}
+	quiet_console();
+	img = load_ppm(LOGO_FILE, &w, &h);
+	if (!img) { draw_logo(); img = canvas; w = LW; h = LH; }
+	blit(&f, img, w, h);
+	if (img != canvas) free(img);
+	fprintf(stderr, "galla-display: %ux%u logo up\n", f.var.xres, f.var.yres);
+	fb_close(&f);
+	return 0;
+}
+
+/* progress bar in the lower part of the screen, used by the updater */
 static int bar(const char *arg)
 {
-	struct fb_fix_screeninfo fix;
-	struct fb_var_screeninfo var;
-	unsigned char *map;
-	int fd = -1, pct, fail = !strcmp(arg, "fail");
+	struct fbi f;
+	int pct, fail = !strcmp(arg, "fail");
 
 	pct = fail ? 100 : atoi(arg);
 	if (pct < 0) pct = 0;
 	if (pct > 100) pct = 100;
-	for (int i = 0; i < 25 && fd < 0; i++) {
-		fd = open("/dev/fb0", O_RDWR);
-		if (fd < 0) usleep(200000);
-	}
-	if (fd < 0) return 1;
-	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) || ioctl(fd, FBIOGET_VSCREENINFO, &var) || var.bits_per_pixel != 32) {
-		close(fd);
-		return 1;
-	}
-	map = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (map == MAP_FAILED) { close(fd); return 1; }
+	if (fb_open(&f, 250) < 0) return 1;
+	if (f.var.bits_per_pixel != 32) { fb_close(&f); return 1; }
 
-	int w = (int)var.xres / 2, h = (int)var.yres / 40, bw = 2;
-	int x = ((int)var.xres - w) / 2, y = ((int)var.yres - h) / 2;
+	int w = (int)f.var.xres / 2, h = (int)f.var.yres / 40, bw = 2;
 	if (h < 8) h = 8;
-	put_rect(map, &fix, &var, x - bw - 2, y - bw - 2, w + 2 * (bw + 2), h + 2 * (bw + 2), 0x20, 0x00, 0x06);
-	put_rect(map, &fix, &var, x, y, w, h, 0xd8, 0xd0, 0xd0);
-	if (fail) put_rect(map, &fix, &var, x, y, w, h, 0x20, 0x00, 0x06);
-	else put_rect(map, &fix, &var, x, y, w * pct / 100, h, 0xe8, 0x28, 0x34);
-	var.yoffset = 0;
-	ioctl(fd, FBIOPAN_DISPLAY, &var);
-	munmap(map, fix.smem_len);
-	close(fd);
+	int x = ((int)f.var.xres - w) / 2, y = (int)f.var.yres * 5 / 6 - h / 2;
+	put_rect(&f, x - bw - 2, y - bw - 2, w + 2 * (bw + 2), h + 2 * (bw + 2), 0x20, 0x00, 0x06);
+	put_rect(&f, x, y, w, h, 0x4a, 0x08, 0x12);
+	if (fail) put_rect(&f, x, y, w, h, 0xff, 0x70, 0x78);
+	else put_rect(&f, x, y, w * pct / 100, h, 0xe8, 0x28, 0x34);
+	fb_close(&f);
 	return 0;
 }
 
+#ifdef GALLA_LOGO_PREVIEW
+/* host-side: write the procedural logo, scaled 3x, as a PPM (tests/preview.sh) */
+int main(int argc, char **argv)
+{
+	FILE *o = fopen(argc > 1 ? argv[1] : "logo.ppm", "wb");
+	if (!o) return 1;
+	draw_logo();
+	fprintf(o, "P6\n%d %d\n255\n", LW * 3, LH * 3);
+	for (int y = 0; y < LH * 3; y++)
+		for (int x = 0; x < LW * 3; x++)
+			fwrite(&canvas[(y / 3) * LW + x / 3], 1, 3, o);
+	fclose(o);
+	return 0;
+}
+#else
 int main(int argc, char **argv)
 {
 	if (argc >= 3 && !strcmp(argv[1], "bar"))
 		return bar(argv[2]);
-	if (paint() == 0)
-		quiet_console();
-	return 0;
+	return logo() < 0;
 }
+#endif
