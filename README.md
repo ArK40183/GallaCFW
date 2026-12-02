@@ -1,6 +1,8 @@
 # GallaOS (GallaCFW)
 
-Galla CFW is a minimal Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618)
+Galla is a minimal Buildroot-based OS for the Anbernic RG Rotate (Unisoc UMS512/T618):
+a custom launcher plus RetroArch with Neo Geo Pocket / Color and Game Boy / Color / Advance Sega (Genesis Plus GX) and WonderSwan / Color cores. Built entirely on
+GitHub Actions.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
@@ -55,8 +57,25 @@ The launcher's Explore Content menu, the ROM folder creation on first boot and `
 one file. To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`,
 set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
 
-Sega CD needs BIOS files you supply yourself, in `ROMS:/galla/system/`: `bios_CD_U.bin` (USA), `bios_CD_E.bin`
-(Europe) and `bios_CD_J.bin` (Japan). Cartridge systems need none. Put Sega CD games in `roms/segacd` as `.cue`
+### BIOS files
+
+GallaOS does not ship any BIOS or boot ROMs; copy the ones you own into `ROMS:/galla/system/` (RetroArch's system
+directory; names are not case-sensitive on the FAT card). `board/rg-rotate/overlay/etc/galla/bios.conf` lists what each
+system uses (`rom folder | file | need | description`):
+
+| System | File(s) | Need |
+| --- | --- | --- |
+| Sega CD | `bios_CD_U.bin` (USA), `bios_CD_E.bin` (Europe), `bios_CD_J.bin` (Japan) | **required**: at least one, matching your games' region |
+| Mega Drive | `bios_MD.bin` | optional (TMSS boot screen) |
+| Master System | `bios_U.sms`, `bios_E.sms`, `bios_J.sms` | optional (boot ROM) |
+| Game Gear | `bios.gg` | optional (boot ROM) |
+| Game Boy / Color | `gb_bios.bin`, `gbc_bios.bin` | optional (boot animation) |
+| Game Boy Advance | `gba_bios.bin` | optional (built-in replacement is used without it) |
+
+Without a required BIOS the launcher will not start the game: it shows a "BIOS file needed" box naming the file instead of
+dropping back to the menu. **Information > BIOS Files** lists every file with `OK`, `Missing` or `Optional`. Optional boot ROMs
+are only used when the core's own option for them is on (e.g. mGBA "Use BIOS file if found", Genesis Plus GX "System boot ROM").
+To support another BIOS, add a line to `bios.conf`; no code change is needed. Put Sega CD games in `roms/segacd` as `.cue`
 (+ `.bin` tracks), `.chd` or `.iso`; the launcher lists the `.cue`/`.chd`/`.iso`, not the track files.
 
 The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk` (upstream has no release tags, and
@@ -122,7 +141,7 @@ below that:
 | Collection | your favourites (press **X** on any game to add/remove) |
 | History | recently played games |
 | Applications | `ROMS:/galla/apps/*.sh` launcher scripts |
-| Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, Credits, Reload Frontend, Third Party |
+| Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, BIOS Files, Credits, Reload Frontend, Third Party |
 | Configuration | General Settings, Customisation, Connectivity, Cores, Power, Storage, Backup (**pages are empty placeholders for now**) |
 | Reboot / Shutdown | confirmation dialog, then reboot / power off |
 

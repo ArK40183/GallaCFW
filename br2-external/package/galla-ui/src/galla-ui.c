@@ -133,6 +133,99 @@ static int sys_index(const char *dir)
 	return -1;
 }
 
+/* BIOS map (BIOS_CONF, see board/.../etc/galla/bios.conf):  dir|file|need|description
+ * need: req = must exist, any = at least one of the "any" files of that system, opt = optional.
+ * Files are looked up in RetroArch's system directory, ROMS:/galla/system. */
+#ifndef BIOS_CONF
+#define BIOS_CONF "/etc/galla/bios.conf"
+#endif
+#define BIOS_DIR  GALLA_DIR "/system"
+#define MAXBIOS   48
+
+typedef struct {
+	char dir[32], file[48], need[8], desc[64];
+	int ok;
+} Bios;
+
+static Bios bios[MAXBIOS];
+static int nbios;
+static char notice[4][64];     /* "missing BIOS" dialog text; notice[0][0] == 0 means no dialog */
+
+static const char *const DEFAULT_BIOS =
+	"segacd|bios_CD_U.bin|any|Sega CD (USA)\n"
+	"segacd|bios_CD_E.bin|any|Mega CD (Europe)\n"
+	"segacd|bios_CD_J.bin|any|Mega CD (Japan)\n";
+
+static int bios_present(const char *file)
+{
+	char p[160];
+	struct stat st;
+	snprintf(p, sizeof(p), "%s/%s", BIOS_DIR, file);
+	return !stat(p, &st) && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
+static void parse_bios(const char *text)
+{
+	char buf[4096];
+	snprintf(buf, sizeof(buf), "%s", text);
+	for (char *line = strtok(buf, "\n"); line && nbios < MAXBIOS; line = strtok(NULL, "\n")) {
+		char *f[4] = { 0 };
+		int n = 0;
+		line[strcspn(line, "\r")] = 0;
+		while (*line == ' ' || *line == '\t') line++;
+		if (!*line || *line == '#') continue;
+		for (char *p = line; n < 4; ) {
+			f[n++] = p;
+			p = strchr(p, '|');
+			if (!p) break;
+			*p++ = 0;
+		}
+		if (n < 3 || !*f[1]) continue;
+		Bios *b = &bios[nbios++];
+		snprintf(b->dir, sizeof(b->dir), "%s", f[0]);
+		snprintf(b->file, sizeof(b->file), "%s", f[1]);
+		snprintf(b->need, sizeof(b->need), "%s", f[2]);
+		snprintf(b->desc, sizeof(b->desc), "%s", n > 3 ? f[3] : "");
+	}
+}
+
+/* (re)read the map and check which files are on the card */
+static void load_bios(void)
+{
+	char buf[4096];
+	nbios = 0;
+	if (!read_file(BIOS_CONF, buf, sizeof(buf))) parse_bios(buf);
+	if (!nbios) parse_bios(DEFAULT_BIOS);
+	for (int i = 0; i < nbios; i++) bios[i].ok = bios_present(bios[i].file);
+}
+
+/* 1 (and the dialog text filled in) if system `dir` cannot start for lack of a BIOS file */
+static int bios_blocked(const char *dir)
+{
+	int any_n = 0, any_ok = 0, nmiss = 0;
+	const char *first = NULL;
+	int si = sys_index(dir);
+	load_bios();
+	for (int i = 0; i < nbios; i++) {
+		Bios *b = &bios[i];
+		if (strcmp(b->dir, dir)) continue;
+		if (!strcmp(b->need, "req") && !b->ok) { nmiss++; if (!first) first = b->file; }
+		else if (!strcmp(b->need, "any")) {
+			any_n++;
+			if (b->ok) any_ok = 1;
+			else if (!first) first = b->file;
+		}
+	}
+	if (any_n && !any_ok) nmiss += any_n;
+	if (!nmiss) return 0;
+	snprintf(notice[0], sizeof(notice[0]), "BIOS file needed");
+	snprintf(notice[1], sizeof(notice[1]), "%.28s", si >= 0 ? systems[si].name : dir);
+	if (nmiss > 1) snprintf(notice[2], sizeof(notice[2]), "%.18s (+%d more)", first, nmiss - 1);
+	else snprintf(notice[2], sizeof(notice[2]), "%.28s", first);
+	snprintf(notice[3], sizeof(notice[3]), "Copy it to galla/system");
+	return 1;
+}
+
 typedef struct {
 	char path[PATH_MAX];
 	char title[160];
@@ -805,7 +898,7 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_SYSTEMS, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE
+	S_CONFIG, S_CFGPAGE, S_BIOS
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
@@ -832,12 +925,13 @@ static const int MAIN_ICON[8] = {
 	ICON_EXPLORE, ICON_STAR, ICON_HISTORY, ICON_APPS,
 	ICON_INFO, ICON_GEAR, ICON_REBOOT, ICON_POWER
 };
-static const char *INFO_LABEL[8] = {
+#define NINFO 9
+static const char *INFO_LABEL[NINFO] = {
 	"Activity Tracker", "Screenshots", "Storage Space", "Input Tester",
-	"Device Details", "Credits", "Reload Frontend", "Third Party"
+	"Device Details", "BIOS Files", "Credits", "Reload Frontend", "Third Party"
 };
-static const int INFO_TARGET[8] = {
-	S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, -1, S_THIRD
+static const int INFO_TARGET[NINFO] = {
+	S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_BIOS, S_CREDITS, -1, S_THIRD
 };
 static const char *CONFIG_LABEL[7] = {
 	"General Settings", "Customisation", "Connectivity", "Cores", "Power", "Storage", "Backup"
@@ -872,6 +966,7 @@ static const char *screen_title(void)
 	case S_DETAILS:  return "Device Details";
 	case S_CREDITS:  return "Credits";
 	case S_THIRD:    return "Third Party";
+	case S_BIOS:     return "BIOS Files";
 	case S_CONFIG:   return "Configuration";
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
 	}
@@ -887,6 +982,7 @@ static const char *screen_empty(void)
 	case S_APPS:     return "No applications installed";
 	case S_ACTIVITY: return "No play activity yet";
 	case S_SHOTS:    return "No screenshots yet";
+	case S_BIOS:     return "No BIOS files needed";
 	}
 	return "Nothing to show";
 }
@@ -995,7 +1091,7 @@ static void build(void)
 		break;
 	}
 	case S_INFO:
-		for (int i = 0; i < 8; i++) add_item(INFO_LABEL[i], "", i);
+		for (int i = 0; i < NINFO; i++) add_item(INFO_LABEL[i], "", i);
 		break;
 	case S_ACTIVITY: {
 		static char l[MAXL * 4][PL];
@@ -1064,6 +1160,15 @@ static void build(void)
 		}
 		break;
 	}
+	case S_BIOS:
+		load_bios();
+		for (int i = 0; i < nbios; i++) {
+			int si = sys_index(bios[i].dir);
+			int req = strcmp(bios[i].need, "opt") != 0;
+			snprintf(buf, sizeof(buf), "%s  %s", si >= 0 ? systems[si].tag : bios[i].dir, bios[i].file);
+			add_item(buf, bios[i].ok ? "OK" : req ? "Missing" : "Optional", i);
+		}
+		break;
 	case S_CREDITS:
 		add_item("GallaOS", GALLA_VERSION, 0);
 		add_item("Layout from", "MustardOS", 0);
@@ -1355,6 +1460,22 @@ static void draw_confirm(void)
 	draw_hints(h, 2, (LW - hints_w(h, 2)) / 2, y + dh - 22);
 }
 
+static void draw_notice(void)
+{
+	const int dw = 184, dh = 96;
+	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 6;
+	Hint h[] = { { "A", "OK" } };
+	rect_a(0, 0, LW, LH, K_BLACK, 170);
+	pshadow(x, y, dw, dh, 160);
+	pbox(x, y, dw, dh, K_REDD, K_WHITE);
+	rect(x + 3, y + 3, dw - 6, 1, K_REDM);
+	text(notice[0], 1, K_WHITE, LW / 2, y + 12, T_C | T_BOLD, 255);
+	text(notice[1], 1, K_DIM, LW / 2, y + 30, T_C, 255);
+	text(notice[2], 1, K_WHITE, LW / 2, y + 42, T_C, 255);
+	text(notice[3], 1, K_DIM, LW / 2, y + 56, T_C, 255);
+	draw_hints(h, 1, (LW - hints_w(h, 1)) / 2, y + dh - 22);
+}
+
 static void do_power(int what)
 {
 	sync();
@@ -1402,6 +1523,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	}
 	}
 	if (confirm) draw_confirm();
+	if (notice[0][0]) draw_notice();
 	if (fade > 0.f) rect_a(0, 0, LW, LH, K_BLACK, (int)(clampf(fade, 0, 1) * 255));
 }
 
@@ -1422,7 +1544,10 @@ static void handle_ok(int *quit)
 		break;
 	case S_SYSTEMS: if (nitems) enter(S_GAMES, items[sel].ref); break;
 	case S_GAMES: case S_FAVS: case S_HIST:
-		if (nitems) { launch_game(items[sel].ref); *quit = 1; }
+		if (!nitems) break;
+		if (bios_blocked(systems[games[items[sel].ref].sys].dir)) break;   /* shows the dialog */
+		launch_game(items[sel].ref);
+		*quit = 1;
 		break;
 	case S_APPS:
 		if (nitems) { launch_entry("app", apps[items[sel].ref], NULL); *quit = 1; }
@@ -1567,6 +1692,7 @@ static int ui_init(void)
 
 	scan_input();
 	scan_roms();
+	load_bios();
 	update_battery(0);
 	refresh_main();
 	build();
@@ -1592,7 +1718,9 @@ int main(void)
 
 		if (!quit) {
 			int act = poll_input(now);
-			if (confirm) {
+			if (notice[0][0]) {
+				if (act == A_OK || act == A_BACK) notice[0][0] = 0;
+			} else if (confirm) {
 				if (act == A_OK) { do_power(confirm); confirm = 0; }
 				else if (act == A_BACK) confirm = 0;
 			} else if (scr == S_TESTER) {
