@@ -84,7 +84,7 @@ A fresh build is slow (Mesa, RetroArch, the kernel); downloads are cached afterw
 The workflow fails with `Buildroot did not accept: <option>` if any option in
 `br2-external/configs/galla_defconfig` is not known to the Buildroot version in use.
 
-Artifacts: `Image`, `ums512-rg-rotate.dtb`, `galla-sdcard.img.gz`, `SHA256SUMS`.
+Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `SHA256SUMS`.
 
 ## Boot it
 
@@ -93,15 +93,29 @@ gunzip galla-sdcard.img.gz
 sudo dd if=galla-sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-GPT layout: p1 = 256 MiB FAT32 `GALLA` (type "basic data" so Windows shows it), flagged bootable
-(`/Image`, DTB, `/extlinux/extlinux.conf`); `ROMS` is created in the free space on first boot.
+GPT layout: p1 = 16 MiB raw `uboot` slot (DHTB-wrapped U-Boot), p2 = 256 MiB FAT32 `GALLA` (type "basic data" so
+Windows shows it), flagged bootable (`/Image`, DTB, `/extlinux/extlinux.conf`); `ROMS` is created in the free space on
+first boot. **U-Boot's extlinux scan is hardcoded to `mmc 1:2`, so `GALLA` must stay partition 2.**
 
-**No `uboot` partition by default.** The device's SPL looks for a GPT partition named `uboot` on the
-SD card *before* it uses the internal U-Boot. An empty one makes the device hang with no sign of life
-until the card is removed, so the partition is only created when you pass a real image
-(`UBOOT_IMG=... scripts/make-sdcard.sh ...`, needs a stock `uboot_*.img` wrapper from your own dump; then
-`uboot` is p1 and `GALLA` is p2). Without it the image relies on the U-Boot already on your device,
-which scans the SD card's extlinux config.
+### Why it used to boot stock Android
+
+The stock SPL on the RG Rotate never looks at the SD card, and the stock eMMC U-Boot does not scan it for
+`extlinux.conf`, so a card without a `uboot` partition just boots the Android on the eMMC. The boot chain that works is:
+
+```
+custom SPL (flashed once to the eMMC) -> U-Boot from the SD card's GPT partition named "uboot"
+  -> extlinux scan of SD p2 -> Image + DTB
+```
+
+So you need both:
+
+1. **A custom SPL on the device** (one-time, e.g. via beebono's SPL flasher, or the one bundled with GammaOS Nano 1.4+).
+   The stock SPL cannot boot from the SD card. If the card is ever unbootable, the SPL falls back to the eMMC.
+2. **A `uboot` partition on the card.** `scripts/make-sdcard.sh` now refuses to build without `UBOOT_IMG`, and CI downloads one
+   (workflow input `uboot_url`, default `uboot_dhtb.img` from thwonp/base618 v0.1) and writes it for you.
+
+An *empty* `uboot` partition hangs the device, which is why the slot is only created when a real image is supplied.
+`ALLOW_NO_UBOOT=1` restores the old image without it (only useful if your eMMC U-Boot already scans the SD card).
 
 ## Known limits
 
@@ -119,5 +133,5 @@ which scans the SD card's extlinux config.
 wget https://buildroot.org/downloads/buildroot-2025.02.12.tar.xz && tar xf buildroot-*.tar.xz
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external galla_defconfig
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
-scripts/make-sdcard.sh out/images galla-sdcard.img
+UBOOT_IMG=/path/to/uboot_dhtb.img scripts/make-sdcard.sh out/images galla-sdcard.img
 ```
