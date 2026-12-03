@@ -213,15 +213,26 @@ An *empty* `uboot` partition hangs the device, which is why the slot is only cre
 ## Performance (RetroArch running at a few fps)
 
 A Game Boy / NGP core needs almost no CPU, so single-digit fps means the *renderer or audio* is stalling, not the
-core. The two usual causes on this build:
+core. RetroArch is now launched the way RG OS launches it:
+
+- **Sound card chosen and un-muted per launch** (`/usr/bin/galla-audio-prep`, a port of RG OS's audio setup). It picks the
+  first non-HDMI card, uses its lowest playback PCM as `audio_device = "plughw:<card>,<pcm>"`, and switches on the
+  output mixer controls by name. Before, RetroArch opened ALSA's `default` device, which does not exist without an
+  `asound.conf`; with `audio_sync` on, every frame then waited on a sound card that was missing or muted.
+- **RG OS's RetroArch settings** (`retroarch.cfg`): plain GL through KMS with the default swapchain, no integer scaling,
+  `threaded_data_runloop_enable`, and no rewind, savestate thumbnails, history or menu widgets.
+- **RG OS's launch environment**: `SDL_VIDEODRIVER=dummy` (RetroArch draws through KMS/GL itself), a Mesa shader cache and
+  `nice -n -5`. The CPU/GPU governors are still pinned to `performance` while a game runs.
+
+The two other usual causes on this build:
 
 1. **Software GL.** If panfrost is not driving the GPU (no `/dev/dri/renderD*`), Mesa falls back to `swrast`,
    which without LLVM is *softpipe* and takes a few fps at 720x720.
-2. **Audio blocking.** If the ALSA route is not working, audio sync makes every frame wait on the sound card.
+2. **Audio blocking.** If the ALSA route is still not working, audio sync makes every frame wait on the sound card.
 
-After running any game, `ROMS:/galla/retroarch-last.log` holds the GPU render-node check and RetroArch's
-`[GL]`/`[KMS]`/`[ALSA]` lines (renderer string, audio errors). `Renderer: ... softpipe` or `llvmpipe` (or
-`no render node` at the top) means cause 1; ALSA errors or underruns mean cause 2.
+After running any game, `ROMS:/galla/retroarch-last.log` holds the GPU render-node check, the audio device that was
+chosen (`galla-audio-prep` lines) and RetroArch's `[GL]`/`[KMS]`/`[ALSA]` lines (renderer string, audio errors).
+`Renderer: ... softpipe` or `llvmpipe` (or `no render node` at the top) means cause 1; ALSA errors or underruns mean cause 2.
 
 To test without rebuilding, create `ROMS:/galla/retroarch-user.cfg` (appended over `retroarch.cfg`):
 

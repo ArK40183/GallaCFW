@@ -1,0 +1,62 @@
+#!/bin/sh
+# galla-audio-prep: pick the sound card the way RG OS does and switch its outputs on.
+# Prints the ALSA device RetroArch should use (plughw:<card>,<pcm>, or "default" if there is no card) on stdout.
+# Diagnostics go to stderr. Port of RGOS hwctl.audio_card / audio_pcm / audio_enable_raw / audio_prepare.
+#
+# Why: with no audio_device RetroArch opens "default", which does not exist without an asound.conf, or sits on a
+# card whose outputs are muted. With audio_sync on, every frame then waits on a stalled sound card (a few fps).
+# GALLA_PROC_ASOUND exists so this can be tested off-device.
+
+ASOUND="${GALLA_PROC_ASOUND:-/proc/asound}"
+
+# first card that is not HDMI/S-PDIF/dummy/loopback (else the first card, else 0)
+card=""; first=""
+while read -r idx rest; do
+	case "$idx" in ''|*[!0-9]*) continue ;; esac
+	case "$rest" in \[*) ;; *) continue ;; esac
+	[ -z "$first" ] && first="$idx"
+	case "$(echo "$rest" | tr 'A-Z' 'a-z')" in
+		*hdmi*|*spdif*|*dummy*|*loopback*) ;;
+		*) card="$idx"; break ;;
+	esac
+done < "$ASOUND/cards"
+[ -z "$card" ] && card="$first"
+if [ -z "$card" ]; then
+	echo "galla-audio-prep: no sound card in $ASOUND/cards" >&2
+	echo default
+	exit 0
+fi
+
+# lowest playback pcm of that card
+pcm=""
+for d in "$ASOUND/card$card"/pcm*p; do
+	[ -e "$d" ] || continue
+	n="${d##*/pcm}"; n="${n%p}"
+	case "$n" in ''|*[!0-9]*) continue ;; esac
+	{ [ -z "$pcm" ] || [ "$n" -lt "$pcm" ]; } && pcm="$n"
+done
+[ -z "$pcm" ] && pcm=0
+
+if [ -z "$GALLA_PROC_ASOUND" ] && command -v amixer >/dev/null 2>&1; then
+	# the DSP route the board needs (S40galla-audio sets it at boot too; harmless to repeat)
+	amixer -c "$card" controls 2>/dev/null | grep -q "DSP VBC Profile Select" &&
+		amixer -c "$card" -q cset name="DSP VBC Profile Select" 961216512 2>/dev/null
+	# every writable on/off output switch by name: "... Mute" -> off, "... Switch/Enable/On" -> on
+	amixer -c "$card" contents 2>/dev/null | awk '
+	{ if (match($0, /^ *numid=[0-9]+,iface=[A-Za-z]+,name=\047/)) {
+		id = $0; sub(/^ *numid=/, "", id); sub(/,.*/, "", id)
+		nm = $0; sub(/^[^\047]*\047/, "", nm); sub(/\047.*$/, "", nm)
+		cur = id; name = tolower(nm); next }
+	  if (cur != "" && $0 ~ /type=BOOLEAN,access=[^ ,]*w/) {
+		id = cur; cur = ""
+		if (name ~ /capture|record|mic|adc|(^| )in( |$)|input|loop|bypass|sidetone|test|debug|voice|call|(^| )bt( |$)|bluetooth|(^| )fm( |$)|mute all/) next
+		if (name !~ /speaker|spk|ear|headphone|headset|(^| )hp[lr]?( |$)|line ?out|(^| )pa( |$)|(^| )amp( |$)|(^| )dac( |$)|playback|output|(^| )out( |$)/) next
+		if (name ~ /mute$/) print id, "off"
+		else if (name ~ /(switch|enable|on)$/) print id, "on" } }' |
+	while read -r id val; do
+		amixer -c "$card" -q cset numid="$id" "$val" 2>/dev/null && echo "galla-audio-prep: numid=$id -> $val" >&2
+	done
+fi
+
+echo "galla-audio-prep: card $card, playback pcm $pcm" >&2
+echo "plughw:$card,$pcm"
