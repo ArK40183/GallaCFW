@@ -57,6 +57,16 @@ perf_report() {
 	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
 }
 
+# Kernel ring buffer (driver probe errors, GPU/display/audio/MMC messages) saved where a PC can read it:
+#   ROMS:/galla/dmesg-boot.log  taken once when the session starts (the whole boot)
+#   ROMS:/galla/dmesg-last.log  refreshed after every game (what the kernel said while it ran)
+# Only the newest 3000 lines are kept so a chatty driver cannot fill the card.
+dump_dmesg() {
+	[ -d /mnt/ROMS/galla ] || return 0
+	{ echo "== dmesg $1 ($(date '+%F %T' 2>/dev/null)), up $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"; dmesg 2>&1 | tail -n 3000; } >"/mnt/ROMS/galla/dmesg-$1.log" 2>/dev/null
+}
+dump_dmesg boot
+
 while :; do
 	rm -f /run/galla/launch
 	/usr/bin/galla-ui
@@ -158,6 +168,7 @@ while :; do
 		# Keep the renderer / audio / fps lines where a PC can read them.
 		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
+		dump_dmesg last
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi
