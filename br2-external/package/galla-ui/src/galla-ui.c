@@ -1064,6 +1064,29 @@ static void bl_cycle(void)
 	bl_set(next > 100 ? 10 : next);
 }
 
+/* game volume in 10% steps, 0 = muted; saved as a percentage in ROMS:/galla/volume.
+ * galla-session turns it into RetroArch's audio_volume (dB) at launch, so it works whatever the sound card's mixer looks like */
+#define VOLUME_FILE GALLA_DIR "/volume"
+static int volume_pct = -1;                           /* -1 = not loaded yet */
+
+static int volume_get(void)
+{
+	if (volume_pct < 0) {
+		char v[16];
+		volume_pct = !read_file(VOLUME_FILE, v, sizeof(v)) ? atoi(v) : 100;
+		if (volume_pct < 0 || volume_pct > 100) volume_pct = 100;
+	}
+	return volume_pct;
+}
+
+/* 100% -> 0% (muted) -> 10% -> ... -> 100% */
+static void volume_cycle(void)
+{
+	FILE *f;
+	volume_pct = (volume_get() / 10 * 10 + 10) % 110;
+	if ((f = fopen(VOLUME_FILE, "w"))) { fprintf(f, "%d\n", volume_pct); fclose(f); }
+}
+
 /* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
 #define BATTPCT_FILE GALLA_DIR "/battpct"
 static int battpct_on = -1;                           /* -1 = not loaded yet */
@@ -1520,6 +1543,8 @@ static void build(void)
 				if (bp >= 0) snprintf(buf, sizeof(buf), "%d%%", bp);
 				add_item("Brightness", bp >= 0 ? buf : "Not available", 5);
 			}
+			if (volume_get()) snprintf(buf, sizeof(buf), "%d%%", volume_get());
+			add_item("Volume", volume_get() ? buf : "Muted", 6);
 		}
 		break;
 	case S_TZ: {
@@ -1905,6 +1930,7 @@ static void handle_ok(int *quit)
 			case 3: hide_empty_toggle(); break;
 			case 4: sort_cycle(); break;
 			case 5: bl_cycle(); break;
+			case 6: volume_cycle(); break;
 			}
 			build();                                         /* refresh the shown value */
 		}
