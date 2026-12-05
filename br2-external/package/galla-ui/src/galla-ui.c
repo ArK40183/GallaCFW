@@ -1099,6 +1099,8 @@ static void volume_cycle(void)
 #define TIMEOUT_FILE GALLA_DIR "/timeout"
 static const int TIMEOUT_STEP[] = { 0, 30, 60, 120, 300, 600 };
 #define NTIMEOUT ((int)(sizeof(TIMEOUT_STEP) / sizeof(TIMEOUT_STEP[0])))
+#define TIMEOUT_MIN 5                                 /* shortest non-zero timeout (seconds), so the screen cannot be set to blank instantly */
+#define TIMEOUT_MAX 86400
 static int timeout_s = -1;                            /* -1 = not loaded yet */
 static int asleep;
 static Uint32 slept_mark;                             /* last_input when the screen went off */
@@ -1109,11 +1111,9 @@ static int timeout_get(void)
 	if (timeout_s < 0) {
 		char v[16];
 		timeout_s = !read_file(TIMEOUT_FILE, v, sizeof(v)) ? atoi(v) : 0;
-		/* only accept the steps the menu offers: a hand-edited huge value would overflow the
-		 * Uint32 millisecond comparison in the main loop and put the screen to sleep at once */
-		int i;
-		for (i = 0; i < NTIMEOUT && TIMEOUT_STEP[i] != timeout_s; i++) ;
-		if (i == NTIMEOUT) timeout_s = 0;
+		/* a hand-edited huge value would overflow the Uint32 millisecond comparison in the main
+		 * loop and put the screen to sleep at once, so keep it within 24 hours */
+		if (timeout_s < 0 || timeout_s > TIMEOUT_MAX) timeout_s = 0;
 	}
 	return timeout_s;
 }
@@ -1122,9 +1122,8 @@ static void timeout_cycle(void)
 {
 	int i, cur = timeout_get();
 	FILE *f;
-	for (i = 0; i < NTIMEOUT && TIMEOUT_STEP[i] != cur; i++) ;
-	if (i == NTIMEOUT) i = NTIMEOUT - 1;                   /* unknown saved value: start over at Never */
-	timeout_s = TIMEOUT_STEP[(i + 1) % NTIMEOUT];
+	for (i = 0; i < NTIMEOUT && TIMEOUT_STEP[i] <= cur; i++) ;
+	timeout_s = i < NTIMEOUT ? TIMEOUT_STEP[i] : 0;          /* next preset above the current value, then back to Never */
 	if ((f = fopen(TIMEOUT_FILE, "w"))) { fprintf(f, "%d\n", timeout_s); fclose(f); }
 }
 
@@ -1133,7 +1132,8 @@ static void timeout_label(char *out, size_t n)
 	int t = timeout_get();
 	if (!t) snprintf(out, n, "Never");
 	else if (t < 60) snprintf(out, n, "%d seconds", t);
-	else snprintf(out, n, "%d minute%s", t / 60, t == 60 ? "" : "s");
+	else if (t % 60 == 0) snprintf(out, n, "%d minute%s", t / 60, t == 60 ? "" : "s");
+	else snprintf(out, n, "%d min %d sec", t / 60, t % 60);
 }
 
 static void backlight_write(long v)
@@ -1976,6 +1976,42 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	if (fade > 0.f) rect_a(0, 0, LW, LH, K_BLACK, (int)(clampf(fade, 0, 1) * 255));
 }
 
+/* Settings pages: Left/Right nudge the highlighted value by one (10% -> 11%), A keeps its old
+ * cycle/toggle behaviour. Two-state options flip, Game list sort steps back/forward. */
+static void settings_adjust(int dir)
+{
+	FILE *f;
+	int v;
+	if (scr != S_CFGPAGE || ctx != 0 || !nitems) return;
+	switch (items[sel].ref) {
+	case 1: clock_toggle(); break;
+	case 2: battpct_toggle(); break;
+	case 3: hide_empty_toggle(); break;
+	case 4:
+		for (int i = 0; i < (dir > 0 ? 1 : SORT_COUNT - 1); i++) sort_cycle();
+		break;
+	case 5:
+		v = bl_percent();
+		if (v < 0) return;
+		bl_set((int)clampf((float)(v + dir), 1.f, 100.f));
+		break;
+	case 6:
+		volume_pct = (int)clampf((float)(volume_get() + dir), 0.f, 100.f);
+		if ((f = fopen(VOLUME_FILE, "w"))) { fprintf(f, "%d\n", volume_pct); fclose(f); }
+		break;
+	case 7:
+		v = timeout_get() + dir;
+		if (v < 0) v = 0;
+		else if (v > 0 && v < TIMEOUT_MIN) v = dir > 0 ? TIMEOUT_MIN : 0;   /* 0 = Never, otherwise at least TIMEOUT_MIN */
+		if (v > TIMEOUT_MAX) v = TIMEOUT_MAX;
+		timeout_s = v;
+		if ((f = fopen(TIMEOUT_FILE, "w"))) { fprintf(f, "%d\n", timeout_s); fclose(f); }
+		break;
+	default: return;                                         /* Timezone: A opens the list */
+	}
+	build();
+}
+
 static void handle_ok(int *quit)
 {
 	switch (scr) {
@@ -2207,6 +2243,7 @@ int main(void)
 			} else {
 				if (act == A_UP && nitems) sel = sel > 0 ? sel - 1 : nitems - 1;
 				else if (act == A_DOWN && nitems) sel = sel + 1 < nitems ? sel + 1 : 0;
+				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx == 0) settings_adjust(act == A_RIGHT ? 1 : -1);
 				else if (act == A_LEFT && nitems) sel = (int)fmaxf(0, sel - (LIST_VIS - 1));
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
