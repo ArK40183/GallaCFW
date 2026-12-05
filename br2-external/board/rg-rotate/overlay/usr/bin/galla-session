@@ -75,6 +75,13 @@ while :; do
 		/usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log && cat /run/galla/input.cfg >>"$cfg"
 		adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
 		[ -n "$adev" ] && echo "audio_device = \"$adev\"" >>"$cfg"
+		# Game volume from Settings > General (percent, 100 = unchanged): 0 mutes, anything else is a gain in dB.
+		vol=""; [ -f /mnt/ROMS/galla/volume ] && read -r vol < /mnt/ROMS/galla/volume
+		case "$vol" in
+			''|*[!0-9]*|100) ;;
+			0) echo 'audio_mute_enable = "true"' >>"$cfg" ;;
+			*) [ "$vol" -lt 100 ] && echo "audio_volume = \"$(awk -v p="$vol" 'BEGIN { printf "%.1f", 20 * log(p / 100) / log(10) }')\"" >>"$cfg" ;;
+		esac
 		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
 		# (checked in a subshell first so a typo in the file cannot take the session down)
 		[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
