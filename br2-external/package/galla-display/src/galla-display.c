@@ -187,9 +187,14 @@ static unsigned pack(const struct fb_var_screeninfo *v, unsigned r, unsigned g, 
 static void put_rect(struct fbi *f, int x, int y, int w, int h, unsigned r, unsigned g, unsigned b)
 {
 	unsigned px = pack(&f->var, r, g, b);
-	for (int j = y; j < y + h && j < (int)f->var.yres; j++) {
-		unsigned *row = (unsigned *)(f->map + (size_t)j * f->fix.line_length) + x;
-		for (int i = 0; i < w && x + i < (int)f->var.xres; i++)
+	int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+	int x1 = x + w < (int)f->var.xres ? x + w : (int)f->var.xres;
+	int y1 = y + h < (int)f->var.yres ? y + h : (int)f->var.yres;
+
+	/* clip on all four edges: a negative x/y would otherwise write before the mapping */
+	for (int j = y0; j < y1; j++) {
+		unsigned *row = (unsigned *)(f->map + (size_t)j * f->fix.line_length);
+		for (int i = x0; i < x1; i++)
 			row[i] = px;
 	}
 }
