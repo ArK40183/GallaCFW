@@ -170,14 +170,15 @@ not need SDL installed and does not touch the device build.
 ## Build
 
 Push to `main`, open a PR, or run the workflow manually (Actions -> *Build GallaOS* -> Run workflow;
-you can pick another kernel repo/ref). Push a tag like `v0.1` to also publish a GitHub release.
+you must enter a **GallaOS version**, e.g. `0.4`, and can pick another kernel repo/ref). Push a tag like `v0.1` to also publish a GitHub release.
 A fresh build is slow (Mesa, RetroArch, the kernel); downloads are cached afterwards.
 
 The workflow fails with `Buildroot did not accept: <option>` if any option in
 `br2-external/configs/galla_defconfig` is not known to the Buildroot version in use.
 
 Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`.
-Each build is stamped `<date>-<commit>` into `/etc/galla-release` (and into `update.tar`'s `VERSION`).
+Each build is stamped `<version>-<date>-<commit>` into `/etc/galla-release` (and into `update.tar`'s `VERSION`);
+the version you entered is also what the launcher shows under Device Details.
 
 ## Boot it
 
@@ -326,7 +327,7 @@ wget https://buildroot.org/downloads/buildroot-2025.02.12.tar.xz && tar xf build
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external galla_defconfig
 make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
 UBOOT_IMG=/path/to/uboot_dhtb.img scripts/make-sdcard.sh out/images galla-sdcard.img
-scripts/make-update.sh out/images update.tar          # optional: OTA tar for ROMS:/update/
+scripts/make-update.sh out/images update.tar 0.4      # optional; the version is required: OTA tar for ROMS:/update/
 ```
 
 ## License
