@@ -94,6 +94,14 @@ setup() {
 		done
 		rmdir "$MNT/galla/system" 2>/dev/null
 	fi
+	# restore the timezone picked in Settings > General (the rootfs is RAM, so it is re-applied every boot)
+	if [ -f "$MNT/galla/timezone" ]; then
+		read -r tz < "$MNT/galla/timezone"
+		case "$tz" in
+			''|/*|*..*) ;;
+			*) [ -f "/usr/share/zoneinfo/$tz" ] && ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime ;;
+		esac
+	fi
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 
