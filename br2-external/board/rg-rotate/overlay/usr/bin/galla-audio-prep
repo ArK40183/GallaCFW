@@ -52,7 +52,7 @@ if [ -z "$GALLA_PROC_ASOUND" ] && command -v amixer >/dev/null 2>&1; then
 		if (name ~ /capture|record|mic|adc|(^| )in( |$)|input|loop|bypass|sidetone|test|debug|voice|call|(^| )bt( |$)|bluetooth|(^| )fm( |$)|mute all/) next
 		if (name !~ /speaker|spk|ear|headphone|headset|(^| )hp[lr]?( |$)|line ?out|(^| )pa( |$)|(^| )amp( |$)|(^| )dac( |$)|playback|output|(^| )out( |$)/) next
 		if (name ~ /mute$/) print id, "off"
-		else if (name ~ /(switch|enable|on)$/) print id, "on" } }' |
+		else if (name ~ /(switch|enable|(^| )on)$/) print id, "on" } }' |
 	while read -r id val; do
 		amixer -c "$card" -q cset numid="$id" "$val" 2>/dev/null && echo "galla-audio-prep: numid=$id -> $val" >&2
 	done
