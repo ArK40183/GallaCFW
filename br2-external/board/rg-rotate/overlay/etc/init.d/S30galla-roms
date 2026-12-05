@@ -27,6 +27,8 @@ find_roms() {
 	return 1
 }
 
+mount_roms() { mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>>/run/galla/mount.log; }
+
 # Lowest partition number on $1 that is not in use.
 free_partnum() {
 	n=1
@@ -44,7 +46,7 @@ setup() {
 	done
 	[ -n "$disk" ] || { status "no-sd"; return 0; }
 	dev=/dev/$disk
-	created=0
+	created=0; repaired=0
 
 	if pn="$(find_roms "$disk")"; then
 		part=/dev/$pn
@@ -70,14 +72,22 @@ setup() {
 		created=1
 	fi
 
-	if ! mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>/run/galla/mount.log; then
-		if [ "$created" = 0 ] && ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
-			status "error: ROMS will not mount"
-			return 0
+	: >/run/galla/mount.log
+	if ! mount_roms; then
+		# An existing ROMS that will not mount (e.g. the card was pulled mid-write) is usually repairable:
+		# try that first, because reformatting wipes every ROM and save on the card.
+		if [ "$created" = 0 ] && command -v fsck.fat >/dev/null 2>&1; then
+			fsck.fat -a "$part" >/run/galla/fsck.log 2>&1
+			mount_roms && repaired=1
 		fi
-		mount -t vfat -o noatime,flush,utf8,shortname=mixed "$part" "$MNT" 2>>/run/galla/mount.log || {
-			status "error: ROMS will not mount"; return 0; }
-		created=1
+		if [ "$repaired" = 0 ]; then
+			if [ "$created" = 0 ] && ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
+				status "error: ROMS will not mount"
+				return 0
+			fi
+			mount_roms || { status "error: ROMS will not mount"; return 0; }
+			created=1
+		fi
 	fi
 
 	# one ROM folder per system listed in cores.conf
