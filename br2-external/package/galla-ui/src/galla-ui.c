@@ -930,6 +930,26 @@ static void update_battery(Uint32 now)
 }
 
 /* 15x7 battery, right edge at xr */
+/* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
+#define BATTPCT_FILE GALLA_DIR "/battpct"
+static int battpct_on = -1;                           /* -1 = not loaded yet */
+
+static int battpct_shown(void)
+{
+	if (battpct_on < 0) {
+		char v[16];
+		battpct_on = read_file(BATTPCT_FILE, v, sizeof(v)) || v[0] != '0';
+	}
+	return battpct_on;
+}
+
+static void battpct_toggle(void)
+{
+	FILE *f;
+	battpct_on = !battpct_shown();
+	if ((f = fopen(BATTPCT_FILE, "w"))) { fprintf(f, "%d\n", battpct_on); fclose(f); }
+}
+
 static void draw_battery(int xr, int y)
 {
 	char s[16];
@@ -943,6 +963,7 @@ static void draw_battery(int xr, int y)
 	rect(bx + bw, y + 2, 1, 3, K_WHITE);
 	rect(bx + 2, y + 2, clampi((bw - 4) * batt_pct / 100, 1, bw - 4), bh - 4, fill);
 	if (batt_chg) { rect(bx + 6, y + 1, 1, 2, K_RED); rect(bx + 5, y + 3, 3, 1, K_RED); rect(bx + 7, y + 4, 1, 2, K_RED); }
+	if (!battpct_shown()) return;
 	snprintf(s, sizeof(s), "%d%%", batt_pct);
 	text(s, 1, K_WHITE, bx - 4, y, T_R, 255);
 }
@@ -1342,6 +1363,7 @@ static void build(void)
 			tz_current(buf, sizeof(buf));
 			add_item("Timezone", buf, 0);
 			add_item("Clock format", clock_is24() ? "24-hour" : "12-hour", 1);
+			add_item("Battery percentage", battpct_shown() ? "Shown" : "Hidden", 2);
 		}
 		break;
 	case S_TZ: {
@@ -1720,7 +1742,10 @@ static void handle_ok(int *quit)
 	case S_CFGPAGE:
 		if (ctx != 0 || !nitems) break;
 		if (items[sel].ref == 0) enter(S_TZ, 0);
-		else { clock_toggle(); build(); }                    /* flip 12/24-hour and refresh the value */
+		else {
+			if (items[sel].ref == 1) clock_toggle(); else battpct_toggle();
+			build();                                         /* refresh the shown value */
+		}
 		break;
 	case S_TZ:
 		if (nitems && !tz_apply(items[sel].label)) go_back();   /* back to General Settings, showing the new zone */
