@@ -553,6 +553,12 @@ static char map_msg[48];
 #define BTN_STA_CODE kmap[M_STA]
 #define BTN_MNU_CODE kmap[M_MNU]
 
+/* A d-pad that the kernel reports as a hat (ABS_HAT0X/Y) instead of keys is turned into these four virtual key codes,
+ * which sit at the top of held[] where no real evdev key lives; the first-boot mapper can then take them like any key,
+ * and galla-input-cfg binds them to the hat axes for RetroArch. */
+enum { VK_HAT_LEFT = 764, VK_HAT_RIGHT, VK_HAT_UP, VK_HAT_DOWN };
+static int hat_x, hat_y;
+
 static int evfd[16], nevfd;
 static Uint32 last_evscan;
 static unsigned char held[768];
@@ -651,10 +657,10 @@ static int code_to_action(int code)
 		if (code == BTN_X_CODE) return A_X;
 	}
 	switch (code) {
-	case KEY_LEFT:  return A_LEFT;
-	case KEY_RIGHT: return A_RIGHT;
-	case KEY_UP:    return A_UP;
-	case KEY_DOWN:  return A_DOWN;
+	case KEY_LEFT:  case VK_HAT_LEFT:  return A_LEFT;
+	case KEY_RIGHT: case VK_HAT_RIGHT: return A_RIGHT;
+	case KEY_UP:    case VK_HAT_UP:    return A_UP;
+	case KEY_DOWN:  case VK_HAT_DOWN:  return A_DOWN;
 	case KEY_ENTER: case KEY_SPACE: return A_OK;
 	case KEY_ESC: case KEY_BACKSPACE: return A_BACK;
 	case KEY_F: return A_X;
@@ -663,6 +669,36 @@ static int code_to_action(int code)
 }
 
 static Uint32 last_input;                             /* time of the last button press of any kind (screen timeout) */
+
+/* one key press/release (real or virtual): updates held[], auto-repeat state and the action to return */
+static void key_event(int code, int value, Uint32 now, int *act)
+{
+	held[code] = value ? 1 : 0;
+	if (value) { last_input = now; raw_press = code; }
+	if (!value) {
+		if (rep_code == code) rep_dir = A_NONE;
+		return;
+	}
+	int a = code_to_action(code);
+	if (a != A_NONE && *act == A_NONE) *act = a;
+	if (a >= A_LEFT && a <= A_DOWN) {
+		rep_dir = a; rep_code = code;
+		rep_next = now + 380;
+	}
+}
+
+/* hat axis -1/0/+1 -> virtual direction keys (opposite direction is released first, so a rocker swing is clean) */
+static void hat_event(int is_y, int value, Uint32 now, int *act)
+{
+	int nv = value < 0 ? -1 : value > 0 ? 1 : 0, *cur = is_y ? &hat_y : &hat_x;
+	int neg = is_y ? VK_HAT_UP : VK_HAT_LEFT, pos = is_y ? VK_HAT_DOWN : VK_HAT_RIGHT;
+	if (nv == *cur) return;
+	if (*cur < 0) key_event(neg, 0, now, act);
+	if (*cur > 0) key_event(pos, 0, now, act);
+	*cur = nv;
+	if (nv < 0) key_event(neg, 1, now, act);
+	if (nv > 0) key_event(pos, 1, now, act);
+}
 
 /* returns one action per call; d-pad directions auto-repeat */
 static int poll_input(Uint32 now)
@@ -676,20 +712,13 @@ static int poll_input(Uint32 now)
 	for (int i = 0; i < nevfd; i++) {
 		ssize_t r;
 		while ((r = read(evfd[i], &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
-			if (ev.type != EV_KEY || ev.code >= sizeof(held)) continue;
-			if (ev.value == 2) continue;
-			held[ev.code] = ev.value ? 1 : 0;
-			if (ev.value) { last_input = now; raw_press = ev.code; }
-			if (!ev.value) {
-				if (rep_code == ev.code) rep_dir = A_NONE;
+			if (ev.type == EV_ABS && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)) {
+				hat_event(ev.code == ABS_HAT0Y, ev.value, now, &act);
 				continue;
 			}
-			int a = code_to_action(ev.code);
-			if (a != A_NONE && act == A_NONE) act = a;
-			if (a >= A_LEFT && a <= A_DOWN) {
-				rep_dir = a; rep_code = ev.code;
-				rep_next = now + 380;
-			}
+			if (ev.type != EV_KEY || ev.code >= 764) continue;
+			if (ev.value == 2) continue;
+			key_event(ev.code, ev.value, now, &act);
 		}
 		if (r < 0 && errno == ENODEV) { close(evfd[i]); evfd[i] = evfd[--nevfd]; i--; }
 	}
