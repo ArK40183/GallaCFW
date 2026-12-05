@@ -1004,6 +1004,66 @@ static void sort_keys(int *key)
 	}
 }
 
+/* screen brightness via /sys/class/backlight, in 10% steps (never 0, so the screen can't go black);
+ * the percentage is saved to ROMS:/galla/brightness and re-applied at boot by S30galla-roms */
+#define BRIGHT_FILE GALLA_DIR "/brightness"
+#define BL_DIR      "/sys/class/backlight"
+
+/* path of the first usable backlight's directory (with max_brightness filled in), or 0 if the device has none */
+static int bl_find(char *dir, size_t n, long *max)
+{
+	DIR *d = opendir(BL_DIR);
+	struct dirent *e;
+	int found = 0;
+
+	if (!d) return 0;
+	while (!found && (e = readdir(d))) {
+		char p[PATH_MAX], v[32];
+		if (e->d_name[0] == '.') continue;
+		snprintf(p, sizeof(p), BL_DIR "/%s/max_brightness", e->d_name);
+		if (read_file(p, v, sizeof(v)) || atol(v) < 1) continue;
+		*max = atol(v);
+		snprintf(dir, n, BL_DIR "/%s", e->d_name);
+		found = 1;
+	}
+	closedir(d);
+	return found;
+}
+
+/* current brightness as 1-100, or -1 without a backlight */
+static int bl_percent(void)
+{
+	char dir[PATH_MAX], p[PATH_MAX + 16], v[32];
+	long max;
+	if (!bl_find(dir, sizeof(dir), &max)) return -1;
+	snprintf(p, sizeof(p), "%s/brightness", dir);
+	if (read_file(p, v, sizeof(v))) return -1;
+	return (int)clampf((float)((atol(v) * 100 + max / 2) / max), 1.f, 100.f);   /* rounded, so 70% reads back as 70% */
+}
+
+static void bl_set(int pct)
+{
+	char dir[PATH_MAX], p[PATH_MAX + 16];
+	long max, val;
+	FILE *f;
+
+	if (!bl_find(dir, sizeof(dir), &max)) return;
+	val = max * pct / 100;
+	if (val < 1) val = 1;
+	snprintf(p, sizeof(p), "%s/brightness", dir);
+	if ((f = fopen(p, "w"))) { fprintf(f, "%ld\n", val); fclose(f); }
+	if ((f = fopen(BRIGHT_FILE, "w"))) { fprintf(f, "%d\n", pct); fclose(f); }
+}
+
+/* next step up: 10%, 20% ... 100%, then back round to 10% */
+static void bl_cycle(void)
+{
+	int cur = bl_percent(), next;
+	if (cur < 0) return;
+	next = (cur + 5) / 10 * 10 + 10;
+	bl_set(next > 100 ? 10 : next);
+}
+
 /* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
 #define BATTPCT_FILE GALLA_DIR "/battpct"
 static int battpct_on = -1;                           /* -1 = not loaded yet */
@@ -1455,6 +1515,11 @@ static void build(void)
 			add_item("Battery percentage", battpct_shown() ? "Shown" : "Hidden", 2);
 			add_item("Hide empty systems", hide_empty_on() ? "On" : "Off", 3);
 			add_item("Game list sort", SORT_NAME[sort_get()], 4);
+			{
+				int bp = bl_percent();
+				if (bp >= 0) snprintf(buf, sizeof(buf), "%d%%", bp);
+				add_item("Brightness", bp >= 0 ? buf : "Not available", 5);
+			}
 		}
 		break;
 	case S_TZ: {
@@ -1839,6 +1904,7 @@ static void handle_ok(int *quit)
 			case 2: battpct_toggle(); break;
 			case 3: hide_empty_toggle(); break;
 			case 4: sort_cycle(); break;
+			case 5: bl_cycle(); break;
 			}
 			build();                                         /* refresh the shown value */
 		}
