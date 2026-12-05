@@ -68,7 +68,7 @@
 #ifndef CORES_CONF
 #define CORES_CONF "/etc/galla/cores.conf"
 #endif
-#define MAXSYS  16
+#define MAXSYS  32
 #define SYS_ALL 99
 
 typedef struct {
@@ -95,9 +95,12 @@ static const char *const DEFAULT_CORES =
 	"wsc|WonderSwan Color|WSC|mednafen_wswan_libretro.so|.wsc .zip\n"
 	"ws|WonderSwan|WS|mednafen_wswan_libretro.so|.ws .pc2 .zip\n";
 
+/* big enough for a cores.conf with many systems and comments; a smaller buffer silently drops the lines past it */
+#define CONF_BUF 8192
+
 static void parse_cores(const char *text)
 {
-	char buf[2048];
+	char buf[CONF_BUF];
 	snprintf(buf, sizeof(buf), "%s", text);
 	for (char *line = strtok(buf, "\n"); line && nsys < MAXSYS; line = strtok(NULL, "\n")) {
 		char *f[5] = { 0 };
@@ -123,7 +126,7 @@ static void parse_cores(const char *text)
 
 static void load_cores(void)
 {
-	char buf[2048];
+	char buf[CONF_BUF];
 	nsys = 0;
 	if (!read_file(CORES_CONF, buf, sizeof(buf))) parse_cores(buf);
 	if (!nsys) parse_cores(DEFAULT_CORES);
