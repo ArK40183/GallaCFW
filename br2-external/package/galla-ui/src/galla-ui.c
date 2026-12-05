@@ -1414,6 +1414,11 @@ static int cmp_item_count(const void *a, const void *b)
 {
 	return ((const Item *)b)->ref - ((const Item *)a)->ref;
 }
+/* readdir() order on a FAT card is whatever the directory happens to hold, so sort name lists A-Z */
+static int cmp_item_label(const void *a, const void *b)
+{
+	return strcasecmp(((const Item *)a)->label, ((const Item *)b)->label);
+}
 
 static const char *FAV_STAR = "\xE2\x98\x85";   /* U+2605, drawn with the built-in star glyph */
 
@@ -1511,6 +1516,7 @@ static void build(void)
 			add_item(nm, "", napps++);
 		}
 		if (d) closedir(d);
+		if (nitems > 1) qsort(items, nitems, sizeof(Item), cmp_item_label);
 		break;
 	}
 	case S_INFO:
@@ -1537,6 +1543,7 @@ static void build(void)
 		while (d && (e = readdir(d)))
 			if (e->d_name[0] != '.' && has_ext(e->d_name, ext, 1)) add_item(e->d_name, "", 0);
 		if (d) closedir(d);
+		if (nitems > 1) qsort(items, nitems, sizeof(Item), cmp_item_label);
 		break;
 	}
 	case S_SPACE: {
