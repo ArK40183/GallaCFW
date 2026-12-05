@@ -77,6 +77,8 @@ while :; do
 		[ -n "$adev" ] && echo "audio_device = \"$adev\"" >>"$cfg"
 		# Game volume from Settings > General (percent, 100 = unchanged): 0 mutes, anything else is a gain in dB.
 		vol=""; [ -f /mnt/ROMS/galla/volume ] && read -r vol < /mnt/ROMS/galla/volume
+		# strip leading zeros so "00" means mute (0), not log(0) in awk below
+		case "$vol" in ''|*[!0-9]*) ;; *) while [ "${vol#0}" != "$vol" ]; do vol="${vol#0}"; done; [ -n "$vol" ] || vol=0 ;; esac
 		case "$vol" in
 			''|*[!0-9]*|100) ;;
 			0) echo 'audio_mute_enable = "true"' >>"$cfg" ;;
