@@ -356,10 +356,14 @@ static void write_lines(const char *file, char in[][PL], int n)
 	fclose(f);
 }
 
+/* favourites are cached: list builds call is_fav() once per game, which used to re-read the file each time */
+static int fav_valid;
+
 static int is_fav(const char *path)
 {
 	static char l[MAXL][PL];
-	int n = read_lines(FAV_FILE, l, MAXL);
+	static int n;
+	if (!fav_valid) { n = read_lines(FAV_FILE, l, MAXL); fav_valid = 1; }
 	for (int i = 0; i < n; i++) if (!strcmp(l[i], path)) return 1;
 	return 0;
 }
@@ -376,6 +380,7 @@ static void toggle_fav(const char *path)
 		snprintf(l[n++], PL, "%s", path);
 	}
 	write_lines(FAV_FILE, l, n);
+	fav_valid = 0;
 }
 
 static void push_history(const char *path)
@@ -1068,6 +1073,7 @@ static void refresh_main(void)
 
 static void build(void)
 {
+	fav_valid = 0;                                    /* re-read favourites once per rebuild */
 	nitems = 0;
 	char buf[128];
 	switch (scr) {
