@@ -20,11 +20,12 @@ BPL="${GALLA_BITS_PER_LONG:-64}"
 # stdin: sysfs capabilities/abs -> prints the joydev axis number of ABS_HAT0X (axes are numbered in ABS_* code order,
 # so it is the count of axes below code 16) if the pad has both ABS_HAT0X and ABS_HAT0Y (bits 16+17), else -1
 hat_of() {
-	awk '{ s = $NF } END {
+	awk 'BEGIN { BIT[0] = 1; BIT[1] = 2; BIT[2] = 4; BIT[3] = 8 }   # no "2 ^ b": BusyBox awk without libm rejects ^
+		{ s = $NF } END {
 		l = length(s); n = 0; hat = 0
 		for (p = 0; p < 4; p++) {
 			v = (l > p) ? index("0123456789abcdef", tolower(substr(s, l - p, 1))) - 1 : 0
-			for (b = 0; b < 4; b++) if (int(v / (2 ^ b)) % 2 == 1) n++
+			for (b = 0; b < 4; b++) if (int(v / BIT[b]) % 2 == 1) n++
 		}
 		v = (l > 4) ? index("0123456789abcdef", tolower(substr(s, l - 4, 1))) - 1 : -1
 		if (v >= 0 && v % 4 == 3) hat = 1
@@ -35,6 +36,7 @@ hat_of() {
 binds() {
 	awk -v bpl="$BPL" -v hat="${1:--1}" '
 	BEGIN {
+		BIT[0] = 1; BIT[1] = 2; BIT[2] = 4; BIT[3] = 8     # no "2 ^ b": BusyBox awk without libm rejects ^
 		# Pad buttons (input_player1_<name>_btn). No analog sticks (no axes); L3/R3 are bound only if the pad reports them.
 		# Names starting with "hk_" are RetroArch hotkeys (input_<name>_btn); they only fire while Menu is held.
 		nb = split("b:304 a:305 x:307 y:308 l:310 r:311 l2:312 r2:313 l3:317 r3:318 " \
@@ -53,7 +55,7 @@ binds() {
 				v = index("0123456789abcdef", tolower(substr(s, l - p, 1))) - 1
 				if (v < 0) continue
 				for (b = 0; b < 4; b++)
-					if (int(v / (2 ^ b)) % 2 == 1) set[w * bpl + p * 4 + b] = 1
+					if (int(v / BIT[b]) % 2 == 1) set[w * bpl + p * 4 + b] = 1
 			}
 		}
 	}
