@@ -318,6 +318,18 @@ There are no analog sticks. Names are RetroPad names; the launcher uses A = conf
 
 If the pad has no L3/R3 the D-pad indices shift down by two (11-14); the script recomputes them.
 
+#### D-pad variants
+
+Not every kernel reports the D-pad as `BTN_DPAD_*` (544-547). `galla-input-cfg` and the launcher handle all three:
+
+| The pad reports the D-pad as | Launcher | RetroArch |
+|---|---|---|
+| `BTN_DPAD_*` keys 544-547 | key codes | `up/down/left/right_btn` (joydev index) |
+| a hat, `ABS_HAT0X/Y` | virtual keys 764-767 (also usable in the first-boot mapper) | `up/down/left/right_axis = "-N"/"+N"`, also for the Menu+D-pad slot hotkeys |
+| plain arrow keys (`KEY_UP` 103, `KEY_LEFT` 105, `KEY_RIGHT` 106, `KEY_DOWN` 108) | key codes | joydev never exposes keys below `BTN_MISC`, so the pad is tagged `ID_INPUT_KEY=1` and bound as keyboard arrows |
+
+`retroarch-last.log` shows which case applied: look for `hat axis N` in the first line and `_axis` / `input_player1_up = "up"` lines in the binds.
+
 Hotkeys, all while **holding Menu** (same as RG OS):
 
 | Menu + | Action |
