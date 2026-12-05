@@ -3,9 +3,11 @@
 # Copy the result to ROMS:/update/update.tar on the SD card and reboot.
 set -euo pipefail
 
-IMAGES="${1:?usage: make-update.sh <buildroot images dir> <out update.tar> [version]}"
-OUT="${2:?usage: make-update.sh <buildroot images dir> <out update.tar> [version]}"
-VERSION="${3:-$(date -u +%Y%m%d-%H%M)}"
+USAGE="usage: make-update.sh <buildroot images dir> <out update.tar> <galla version>"
+IMAGES="${1:?$USAGE}"
+OUT="${2:?$USAGE}"
+VERSION="${3:?$USAGE}"
+[ -n "$VERSION" ] || { echo "$USAGE" >&2; exit 1; }
 DTB="${DTB:-ums512-rg-rotate.dtb}"
 
 KERNEL="$IMAGES/Image"
