@@ -16,6 +16,19 @@
 
 SYS="${GALLA_SYS_INPUT:-/sys/class/input}"
 BPL="${GALLA_BITS_PER_LONG:-64}"
+# Codes picked on the launcher's first-boot input mapper ("name=code" lines); a missing/invalid entry keeps the RG OS default.
+MAPF="${GALLA_INPUT_MAP:-/mnt/ROMS/galla/inputmap}"
+mc() {
+	c=""; [ -r "$MAPF" ] && c="$(sed -n "s/^$1=//p" "$MAPF" 2>/dev/null | head -n1)"
+	case "$c" in ''|*[!0-9]*) echo "$2" ;; *) echo "$c" ;; esac
+}
+m_up=$(mc up 544);   m_down=$(mc down 545); m_left=$(mc left 546); m_right=$(mc right 547)
+m_a=$(mc a 305);     m_b=$(mc b 304);       m_x=$(mc x 307);       m_y=$(mc y 308)
+m_l=$(mc l 310);     m_r=$(mc r 311);       m_l2=$(mc l2 312);     m_r2=$(mc r2 313)
+m_sel=$(mc select 314); m_sta=$(mc start 315); m_mnu=$(mc menu 316)
+SPEC="b:$m_b a:$m_a x:$m_x y:$m_y l:$m_l r:$m_r l2:$m_l2 r2:$m_r2 l3:317 r3:318 select:$m_sel start:$m_sta up:$m_up down:$m_down left:$m_left right:$m_right"
+SPEC="$SPEC hk_enable_hotkey:$m_mnu hk_exit_emulator:$m_sta hk_menu_toggle:$m_sel hk_save_state:$m_r hk_load_state:$m_l"
+SPEC="$SPEC hk_state_slot_increase:$m_right hk_state_slot_decrease:$m_left hk_hold_fast_forward:$m_r2 hk_screenshot:$m_x hk_pause_toggle:$m_a"
 
 # stdin: sysfs capabilities/abs -> prints the joydev axis number of ABS_HAT0X (axes are numbered in ABS_* code order,
 # so it is the count of axes below code 16) if the pad has both ABS_HAT0X and ABS_HAT0Y (bits 16+17), else -1
@@ -34,18 +47,12 @@ hat_of() {
 
 # $1 = joydev axis number of the hat (or -1). stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
 binds() {
-	awk -v bpl="$BPL" -v hat="${1:--1}" '
+	awk -v bpl="$BPL" -v hat="${1:--1}" -v spec="$SPEC" '
 	BEGIN {
 		BIT[0] = 1; BIT[1] = 2; BIT[2] = 4; BIT[3] = 8     # no "2 ^ b": BusyBox awk without libm rejects ^
 		# Pad buttons (input_player1_<name>_btn). No analog sticks (no axes); L3/R3 are bound only if the pad reports them.
 		# Names starting with "hk_" are RetroArch hotkeys (input_<name>_btn); they only fire while Menu is held.
-		nb = split("b:304 a:305 x:307 y:308 l:310 r:311 l2:312 r2:313 l3:317 r3:318 " \
-			"select:314 start:315 up:544 down:545 left:546 right:547 " \
-			"hk_enable_hotkey:316 hk_exit_emulator:315 hk_menu_toggle:314 " \
-			"hk_save_state:311 hk_load_state:310 " \
-			"hk_state_slot_increase:547 hk_state_slot_decrease:546 " \
-			"hk_hold_fast_forward:313 " \
-			"hk_screenshot:307 hk_pause_toggle:305", B, " ")
+		nb = split(spec, B, " ")
 		split("h0up h0down h0left h0right", HAT, " ")
 	}
 	{
@@ -60,7 +67,9 @@ binds() {
 		}
 	}
 	END {
-		if (!(304 in set || 305 in set || 544 in set || 546 in set)) exit 1
+		ok = 0
+		for (i = 1; i <= nb; i++) { split(B[i], kv, ":"); if (kv[1] !~ /^hk_/ && (kv[2] + 0) in set) ok = 1 }
+		if (!ok) exit 1
 		# same order the kernel joydev / RetroArch use: BTN_JOYSTICK.. first, then BTN_MISC..
 		n = 0
 		for (c = 288; c < 768; c++) if (c in set) idx[c] = n++
@@ -76,8 +85,8 @@ binds() {
 			key = hk ? "input_" name : "input_player1_" name
 			printf "%s_btn = \"%s\"\n", key, v
 			# no BTN_DPAD_* keys but a hat: joydev (linuxraw) reports it as two axes, bound with _axis = "-N" / "+N"
-			if (v == "nul" && hat >= 0 && kv[2] >= 544 && kv[2] <= 547) {
-				k = kv[2] - 544
+			if (v == "nul" && hat >= 0 && (name == "up" || name == "down" || name == "left" || name == "right")) {
+				k = (name == "up") ? 0 : (name == "down") ? 1 : (name == "left") ? 2 : 3
 				ax = (k < 2) ? hat + 1 : hat
 				printf "%s_axis = \"%s%d\"\n", key, (k % 2 == 0) ? "-" : "+", ax
 			}
