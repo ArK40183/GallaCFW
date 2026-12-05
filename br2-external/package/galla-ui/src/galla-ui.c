@@ -209,7 +209,7 @@ static void load_bios(void)
 static int bios_blocked(const char *dir)
 {
 	int any_n = 0, any_ok = 0, nmiss = 0;
-	const char *first = NULL;
+	const char *first = NULL, *any_first = NULL;
 	int si = sys_index(dir);
 	load_bios();
 	for (int i = 0; i < nbios; i++) {
@@ -219,14 +219,16 @@ static int bios_blocked(const char *dir)
 		else if (!strcmp(b->need, "any")) {
 			any_n++;
 			if (b->ok) any_ok = 1;
-			else if (!first) first = b->file;
+			else if (!any_first) any_first = b->file;
 		}
 	}
-	if (any_n && !any_ok) nmiss += any_n;
+	/* "any" files are alternatives (e.g. one Sega CD BIOS per region): having none is ONE missing thing, not one per file */
+	if (any_n && !any_ok) { nmiss++; if (!first) first = any_first; }
 	if (!nmiss) return 0;
 	snprintf(notice[0], sizeof(notice[0]), "BIOS file needed");
 	snprintf(notice[1], sizeof(notice[1]), "%.28s", si >= 0 ? systems[si].name : dir);
 	if (nmiss > 1) snprintf(notice[2], sizeof(notice[2]), "%.18s (+%d more)", first, nmiss - 1);
+	else if (any_n > 1 && !any_ok && first == any_first) snprintf(notice[2], sizeof(notice[2]), "%.14s (or others)", first);
 	else snprintf(notice[2], sizeof(notice[2]), "%.28s", first);
 	snprintf(notice[3], sizeof(notice[3]), "Copy it to the bios folder");
 	return 1;
