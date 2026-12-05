@@ -12,6 +12,16 @@ core_for() {
 	return 1
 }
 mkdir -p /run/galla /root
+
+# percent -> dB for audio_volume, 20*log10(p/100). BusyBox awk here has no libm (no log()), so ln is a series:
+# halve-reduce x into [0.5,1], then ln(x) = 2*(z + z^3/3 + z^5/5 ...) with z = (x-1)/(x+1).
+DB_AWK='BEGIN {
+	x = p / 100; e = 0
+	while (x < 0.5) { x = x * 2; e = e - 1 }
+	z = (x - 1) / (x + 1); z2 = z * z; t = z; s = 0
+	for (k = 1; k < 40; k += 2) { s = s + t / k; t = t * z2 }
+	printf "%.1f", 20 * (2 * s + e * 0.693147181) / 2.302585093
+}'
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null && NICE="nice -n -5"
 
 # Game-time performance: pin the CPU (and GPU devfreq, if the kernel has one) to its top clock while a game runs,
@@ -42,6 +52,8 @@ perf_report() {
 	dmesg 2>/dev/null | grep -i -E "panfrost|mali|sprd.*drm|drm.*sprd|gpu|devfreq" | head -20
 	echo "== governors/clocks sampled 8s into the game"
 	cat /run/galla/perf.txt 2>/dev/null
+	echo "== mesa drivers (needs kmsro_dri.so and panfrost_dri.so for the GPU)"; ls -l /usr/lib/dri 2>&1
+	echo "== sound card"; cat /proc/asound/cards 2>&1; cat /proc/asound/card0/pcm0p/info 2>&1
 	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
 }
 
@@ -82,7 +94,7 @@ while :; do
 		case "$vol" in
 			''|*[!0-9]*|100) ;;
 			0) echo 'audio_mute_enable = "true"' >>"$cfg" ;;
-			*) [ "$vol" -lt 100 ] && echo "audio_volume = \"$(awk -v p="$vol" 'BEGIN { printf "%.1f", 20 * log(p / 100) / log(10) }')\"" >>"$cfg" ;;
+			*) [ "$vol" -lt 100 ] && echo "audio_volume = \"$(awk -v p="$vol" "$DB_AWK")\"" >>"$cfg" ;;
 		esac
 		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
 		# (checked in a subshell first so a typo in the file cannot take the session down)
