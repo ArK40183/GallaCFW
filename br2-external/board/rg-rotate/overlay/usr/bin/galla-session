@@ -88,12 +88,46 @@ while :; do
 		# Same environment and priority RG OS gives RetroArch: no SDL video (it renders through KMS/GL itself),
 		# a shader cache, and a better scheduling priority than the launcher.
 		mkdir -p /tmp/mesa-cache
-		SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
-			$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" \
-			>/run/galla/retroarch.log 2>&1
+		# GPU auto-pick. The display (sprd) and the GPU (panfrost) are separate DRM devices, and Mesa does not know
+		# the display driver, so it can quietly choose software GL (softpipe: ~2 fps even for a Game Boy). If a render
+		# node exists, watch the renderer RetroArch reports; if it is software, restart once with
+		# MESA_LOADER_DRIVER_OVERRIDE=kmsro (which finds the render node itself). The result is remembered until reboot.
+		# An override set in ROMS:/galla/env.sh always wins and disables this.
+		tries="$(cat /run/galla/mesa.pick 2>/dev/null)"
+		[ -z "$tries" ] && tries="default kmsro"
+		[ -n "$MESA_LOADER_DRIVER_OVERRIDE" ] && tries="user"
+		ls /dev/dri/renderD* >/dev/null 2>&1 || tries="${tries%% *}"   # no render node: nothing to try but one launch
+		: >/run/galla/ladder.log
+		for t in $tries; do
+			case "$t" in kmsro) ov="MESA_LOADER_DRIVER_OVERRIDE=kmsro" ;; *) ov="GALLA_NOOP=1" ;; esac
+			env "$ov" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
+				$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" >/run/galla/retroarch.log 2>&1 &
+			ra=$!
+			verdict=ok; i=0
+			while kill -0 "$ra" 2>/dev/null && [ $i -lt 40 ]; do        # up to ~10 s for video to come up
+				sleep 0.25; i=$((i + 1))
+				if grep -q -i "Renderer:" /run/galla/retroarch.log 2>/dev/null; then
+					grep -i "Renderer:" /run/galla/retroarch.log | grep -q -i -E "softpipe|llvmpipe|swrast|software" && verdict=software
+					break
+				fi
+			done
+			kill -0 "$ra" 2>/dev/null || verdict=exited
+			echo "try=$t verdict=$verdict ($i x 0.25s)" >>/run/galla/ladder.log
+			if [ "$verdict" = software ] && [ "$t" != "${tries##* }" ]; then
+				kill "$ra" 2>/dev/null; wait "$ra" 2>/dev/null
+				continue                                                   # restart with the next choice
+			fi
+			if [ "$verdict" = exited ] && [ "$t" != "${tries##* }" ]; then
+				wait "$ra" 2>/dev/null
+				continue                                                   # this choice could not even start video
+			fi
+			[ "$verdict" = ok ] && echo "$t" >/run/galla/mesa.pick     # a choice that gave a real GPU: keep it for next time
+			wait "$ra" 2>/dev/null
+			break
+		done
 		perf_off
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; cat /run/galla/gpu /run/galla/audio.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
+		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 	elif [ "$rc" != 0 ]; then
 		sleep 3
