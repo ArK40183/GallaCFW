@@ -577,6 +577,8 @@ static int code_to_action(int code)
 	return A_NONE;
 }
 
+static Uint32 last_input;                             /* time of the last button press of any kind (screen timeout) */
+
 /* returns one action per call; d-pad directions auto-repeat */
 static int poll_input(Uint32 now)
 {
@@ -592,6 +594,7 @@ static int poll_input(Uint32 now)
 			if (ev.type != EV_KEY || ev.code >= sizeof(held)) continue;
 			if (ev.value == 2) continue;
 			held[ev.code] = ev.value ? 1 : 0;
+			if (ev.value) last_input = now;
 			if (!ev.value) {
 				if (rep_code == ev.code) rep_dir = A_NONE;
 				continue;
@@ -1087,6 +1090,73 @@ static void volume_cycle(void)
 	if ((f = fopen(VOLUME_FILE, "w"))) { fprintf(f, "%d\n", volume_pct); fclose(f); }
 }
 
+/* screen timeout: after this long without a button press the launcher blanks the screen (and switches the
+ * backlight off when there is one); any button wakes it, and that press is not acted on.
+ * Saved as seconds in ROMS:/galla/timeout; 0 = never (the default). */
+#define TIMEOUT_FILE GALLA_DIR "/timeout"
+static const int TIMEOUT_STEP[] = { 0, 30, 60, 120, 300, 600 };
+#define NTIMEOUT ((int)(sizeof(TIMEOUT_STEP) / sizeof(TIMEOUT_STEP[0])))
+static int timeout_s = -1;                            /* -1 = not loaded yet */
+static int asleep;
+static Uint32 slept_mark;                             /* last_input when the screen went off */
+static long bl_saved = -1;                            /* backlight value to restore on wake */
+
+static int timeout_get(void)
+{
+	if (timeout_s < 0) {
+		char v[16];
+		timeout_s = !read_file(TIMEOUT_FILE, v, sizeof(v)) ? atoi(v) : 0;
+		if (timeout_s < 0) timeout_s = 0;
+	}
+	return timeout_s;
+}
+
+static void timeout_cycle(void)
+{
+	int i, cur = timeout_get();
+	FILE *f;
+	for (i = 0; i < NTIMEOUT && TIMEOUT_STEP[i] != cur; i++) ;
+	if (i == NTIMEOUT) i = NTIMEOUT - 1;                   /* unknown saved value: start over at Never */
+	timeout_s = TIMEOUT_STEP[(i + 1) % NTIMEOUT];
+	if ((f = fopen(TIMEOUT_FILE, "w"))) { fprintf(f, "%d\n", timeout_s); fclose(f); }
+}
+
+static void timeout_label(char *out, size_t n)
+{
+	int t = timeout_get();
+	if (!t) snprintf(out, n, "Never");
+	else if (t < 60) snprintf(out, n, "%d seconds", t);
+	else snprintf(out, n, "%d minute%s", t / 60, t == 60 ? "" : "s");
+}
+
+static void backlight_write(long v)
+{
+	char dir[PATH_MAX], p[PATH_MAX + 16];
+	long max;
+	FILE *f;
+	if (!bl_find(dir, sizeof(dir), &max)) return;
+	snprintf(p, sizeof(p), "%s/brightness", dir);
+	if ((f = fopen(p, "w"))) { fprintf(f, "%ld\n", v); fclose(f); }
+}
+
+static void screen_sleep(Uint32 mark)
+{
+	char dir[PATH_MAX], p[PATH_MAX + 16], v[32];
+	long max;
+	asleep = 1; slept_mark = mark;
+	if (bl_find(dir, sizeof(dir), &max)) {
+		snprintf(p, sizeof(p), "%s/brightness", dir);
+		if (!read_file(p, v, sizeof(v))) bl_saved = atol(v);
+		backlight_write(0);
+	}
+}
+
+static void screen_wake(void)
+{
+	asleep = 0;
+	if (bl_saved >= 0) { backlight_write(bl_saved); bl_saved = -1; }
+}
+
 /* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
 #define BATTPCT_FILE GALLA_DIR "/battpct"
 static int battpct_on = -1;                           /* -1 = not loaded yet */
@@ -1545,6 +1615,8 @@ static void build(void)
 			}
 			if (volume_get()) snprintf(buf, sizeof(buf), "%d%%", volume_get());
 			add_item("Volume", volume_get() ? buf : "Muted", 6);
+			timeout_label(buf, sizeof(buf));
+			add_item("Screen timeout", buf, 7);
 		}
 		break;
 	case S_TZ: {
@@ -1931,6 +2003,7 @@ static void handle_ok(int *quit)
 			case 4: sort_cycle(); break;
 			case 5: bl_cycle(); break;
 			case 6: volume_cycle(); break;
+			case 7: timeout_cycle(); break;
 			}
 			build();                                         /* refresh the shown value */
 		}
@@ -2098,6 +2171,12 @@ int main(void)
 
 		if (!quit) {
 			int act = poll_input(now);
+			if (asleep) {
+				if (last_input != slept_mark) { screen_wake(); rep_dir = A_NONE; }   /* the waking press is swallowed */
+				act = A_NONE;
+			} else if (timeout_get() && scr != S_TESTER && now - last_input >= (Uint32)timeout_get() * 1000u) {
+				screen_sleep(last_input);
+			}
 			if (notice[0][0]) {
 				if (act == A_OK || act == A_BACK) notice[0][0] = 0;
 			} else if (confirm) {
@@ -2137,6 +2216,13 @@ int main(void)
 			if (fade >= 1.f) break;
 		}
 
+		if (asleep) {                                 /* black frame, nothing else to draw */
+			SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+			SDL_RenderClear(ren);
+			present();
+			SDL_Delay(50);
+			continue;
+		}
 		SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
 		SDL_RenderClear(ren);
 		draw_frame(dt, t, now, fade);
@@ -2148,6 +2234,7 @@ int main(void)
 		}
 	}
 out:
+	if (asleep) screen_wake();                     /* never leave the backlight off behind us */
 	free(games); free(items);
 	SDL_DestroyRenderer(ren);
 	if (pres_tex) SDL_DestroyTexture(pres_tex);
