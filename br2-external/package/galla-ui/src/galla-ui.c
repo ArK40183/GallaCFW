@@ -349,6 +349,12 @@ static int read_lines(const char *file, char out[][PL], int max)
 	if (!f) return 0;
 	while (n < max && fgets(out[n], PL, f)) {
 		size_t l = strlen(out[n]);
+		if (l == PL - 1 && out[n][l - 1] != '\n') {
+			/* over-long line: skip the rest of it so the tail is not read back as a bogus entry */
+			int c;
+			while ((c = fgetc(f)) != EOF && c != '\n') ;
+			continue;
+		}
 		while (l && (out[n][l - 1] == '\n' || out[n][l - 1] == '\r')) out[n][--l] = 0;
 		if (l) n++;
 	}
