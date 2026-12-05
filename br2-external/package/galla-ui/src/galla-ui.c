@@ -38,7 +38,9 @@
 
 #include "galla-pixel.h"
 
-#define GALLA_VERSION "0.3"
+#ifndef GALLA_VERSION                                  /* normally passed by galla-ui.mk from the build's galla_version */
+#define GALLA_VERSION "dev"
+#endif
 
 #ifndef ROMS_ROOT
 #define ROMS_ROOT   "/mnt/ROMS"
