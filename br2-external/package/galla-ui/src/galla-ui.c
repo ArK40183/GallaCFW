@@ -417,6 +417,103 @@ static void bump_activity(const char *path)
 	write_lines(ACT_FILE, l, n);
 }
 
+/* ---------------------------------------------------------------- timezone */
+
+#define ZONEINFO   "/usr/share/zoneinfo"
+#define TZ_FILE    GALLA_DIR "/timezone"
+#define MAXTZ      1024
+#define TZLEN      64
+
+static char tzs[MAXTZ][TZLEN];
+static int ntz;
+
+static int tz_is_tzif(const char *path)
+{
+	char m[4];
+	FILE *f = fopen(path, "rb");
+	int ok;
+	if (!f) return 0;
+	ok = fread(m, 1, 4, f) == 4 && !memcmp(m, "TZif", 4);
+	fclose(f);
+	return ok;
+}
+
+/* collect every zone file under /usr/share/zoneinfo (rel = "" or "Europe/", etc.) */
+static void tz_scan(const char *rel, int depth)
+{
+	char dir[PATH_MAX];
+	DIR *d;
+	struct dirent *e;
+
+	snprintf(dir, sizeof(dir), ZONEINFO "/%s", rel);
+	if (!(d = opendir(dir))) return;
+	while ((e = readdir(d)) && ntz < MAXTZ) {
+		char name[TZLEN], full[PATH_MAX];
+		struct stat st;
+
+		/* zone names have no dots; this skips ., .., zone.tab, tzdata.zi, leap-seconds.list ... */
+		if (strchr(e->d_name, '.')) continue;
+		if (!depth && (!strcmp(e->d_name, "posix") || !strcmp(e->d_name, "right") ||
+		               !strcmp(e->d_name, "posixrules") || !strcmp(e->d_name, "localtime") ||
+		               !strcmp(e->d_name, "Factory") || !strcmp(e->d_name, "SECURITY"))) continue;
+		if (snprintf(name, sizeof(name), "%s%s", rel, e->d_name) >= (int)sizeof(name)) continue;
+		snprintf(full, sizeof(full), ZONEINFO "/%s", name);
+		if (stat(full, &st)) continue;
+		if (S_ISDIR(st.st_mode)) {
+			char sub[TZLEN];
+			if (depth < 3 && snprintf(sub, sizeof(sub), "%s/", name) < (int)sizeof(sub)) tz_scan(sub, depth + 1);
+		} else if (S_ISREG(st.st_mode) && tz_is_tzif(full)) {
+			snprintf(tzs[ntz++], TZLEN, "%s", name);
+		}
+	}
+	closedir(d);
+}
+
+static int cmp_tz(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+static void tz_load(void)
+{
+	ntz = 0;
+	tz_scan("", 0);
+	if (ntz) qsort(tzs, ntz, TZLEN, cmp_tz);
+}
+
+/* the zone in effect: the saved choice, else wherever /etc/localtime points, else UTC */
+static void tz_current(char *out, size_t n)
+{
+	char link[PATH_MAX];
+	ssize_t r;
+	if (!read_file(TZ_FILE, out, n)) {
+		out[strcspn(out, "\r\n")] = 0;
+		if (*out) return;
+	}
+	r = readlink("/etc/localtime", link, sizeof(link) - 1);
+	if (r > 0) {
+		link[r] = 0;
+		const char *z = strstr(link, "zoneinfo/");
+		if (z) { snprintf(out, n, "%s", z + 9); return; }
+	}
+	snprintf(out, n, "UTC");
+}
+
+/* switch /etc/localtime now and remember the choice on the ROMS partition (S30galla-roms restores it at boot) */
+static int tz_apply(const char *zone)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	FILE *f;
+
+	if (!*zone || zone[0] == '/' || strstr(zone, "..")) return -1;
+	snprintf(path, sizeof(path), ZONEINFO "/%s", zone);
+	if (stat(path, &st) || !S_ISREG(st.st_mode)) return -1;
+	unlink("/etc/localtime");
+	if (symlink(path, "/etc/localtime")) return -1;
+	if ((f = fopen(TZ_FILE, "w"))) { fprintf(f, "%s\n", zone); fclose(f); }
+	unsetenv("TZ");
+	tzset();
+	return 0;
+}
+
 /* ---------------------------------------------------------------- input */
 
 enum { A_NONE, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_OK, A_BACK, A_X };
@@ -910,7 +1007,7 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_SYSTEMS, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE, S_BIOS
+	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
@@ -990,6 +1087,7 @@ static const char *screen_title(void)
 	case S_BIOS:     return "BIOS Files";
 	case S_CONFIG:   return "Configuration";
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
+	case S_TZ:       return "Timezone";
 	}
 	return NULL;
 }
@@ -1219,6 +1317,25 @@ static void build(void)
 	case S_CONFIG:
 		for (int i = 0; i < 7; i++) add_item(CONFIG_LABEL[i], "", i);
 		break;
+	case S_CFGPAGE:
+		if (ctx == 0) {                              /* General Settings */
+			tz_current(buf, sizeof(buf));
+			add_item("Timezone", buf, 0);
+		}
+		break;
+	case S_TZ: {
+		char cur[TZLEN];
+		int at = 0;
+		tz_load();
+		tz_current(cur, sizeof(cur));
+		for (int i = 0; i < ntz; i++) {
+			int on = !strcmp(tzs[i], cur);
+			if (on) at = i;
+			add_item(tzs[i], on ? FAV_STAR : "", i);
+		}
+		sel = at; scroll_pos = (float)at;            /* open on the zone in use */
+		break;
+	}
 	}
 	if (scr != S_MAIN && sel >= nitems) sel = nitems ? nitems - 1 : 0;
 }
@@ -1511,7 +1628,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
-	switch (scr) {
+	switch (scr == S_CFGPAGE && ctx == 0 ? -1 : scr) {   /* -1: General Settings is a list, drawn by default: */
 	case S_MAIN: {
 		Hint h[] = { { "A", "Select" } };
 		draw_main(dt, now);
@@ -1532,10 +1649,10 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 		break;
 	}
 	default: {
-		int act = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_APPS || is_game_list();
+		int act = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ || scr == S_APPS || is_game_list();
 		Hint h[3];
 		int n = 0;
-		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG ? "Select" : "Open"; }
+		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ ? "Select" : "Open"; }
 		h[n].glyph = "B"; h[n++].label = "Back";
 		if (is_game_list()) { h[n].glyph = "X"; h[n++].label = "Favourite"; }
 		draw_list(dt, now);
@@ -1579,6 +1696,10 @@ static void handle_ok(int *quit)
 		enter(INFO_TARGET[items[sel].ref], 0);
 		break;
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
+	case S_CFGPAGE: if (ctx == 0 && nitems) enter(S_TZ, 0); break;
+	case S_TZ:
+		if (nitems && !tz_apply(items[sel].label)) go_back();   /* back to General Settings, showing the new zone */
+		break;
 	}
 }
 
