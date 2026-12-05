@@ -1109,7 +1109,11 @@ static int timeout_get(void)
 	if (timeout_s < 0) {
 		char v[16];
 		timeout_s = !read_file(TIMEOUT_FILE, v, sizeof(v)) ? atoi(v) : 0;
-		if (timeout_s < 0) timeout_s = 0;
+		/* only accept the steps the menu offers: a hand-edited huge value would overflow the
+		 * Uint32 millisecond comparison in the main loop and put the screen to sleep at once */
+		int i;
+		for (i = 0; i < NTIMEOUT && TIMEOUT_STEP[i] != timeout_s; i++) ;
+		if (i == NTIMEOUT) timeout_s = 0;
 	}
 	return timeout_s;
 }
