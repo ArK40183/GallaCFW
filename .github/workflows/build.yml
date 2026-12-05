@@ -3,6 +3,10 @@ name: Build GallaOS
 on:
   workflow_dispatch:
     inputs:
+      galla_version:
+        description: "GallaOS version, e.g. 0.4 (required; shown in the launcher and stamped into the release)"
+        required: true
+        type: string
       kernel_repo:
         description: "Kernel git repo"
         default: "https://github.com/beebono/linux-mainline-sprd.git"
@@ -17,6 +21,7 @@ on:
         default: "https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img"
 
 env:
+  GALLA_VERSION: ${{ inputs.galla_version }}
   BUILDROOT_VERSION: ${{ inputs.buildroot_version || '2025.02.12' }}
   KERNEL_REPO: ${{ inputs.kernel_repo || 'https://github.com/beebono/linux-mainline-sprd.git' }}
   KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
@@ -31,6 +36,15 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate GallaOS version
+        run: |
+          # Fail before the multi-hour build: e.g. 0.4, 1.2.3 or 0.4-beta1
+          if ! printf '%s' "$GALLA_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::galla_version '$GALLA_VERSION' is missing or invalid (expected e.g. 0.4, 1.2.3 or 0.4-beta1)"
+            exit 1
+          fi
+          echo "Building GallaOS $GALLA_VERSION"
 
       - name: Free disk space
         run: |
@@ -103,8 +117,8 @@ jobs:
 
       - name: Stamp release
         run: |
-          # shown in the launcher and logged by the on-device updater
-          echo "$(date -u +%Y%m%d)-${GITHUB_SHA::7}" | tee br2-external/board/rg-rotate/overlay/etc/galla-release
+          # shown in the launcher and logged by the on-device updater: <version>-<date>-<commit>
+          echo "${GALLA_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}" | tee br2-external/board/rg-rotate/overlay/etc/galla-release
 
       - name: Build
         run: |
