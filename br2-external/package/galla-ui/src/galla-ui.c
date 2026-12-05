@@ -402,6 +402,12 @@ static void bump_activity(const char *path)
 		snprintf(l[found], PL, "%d\t%s", c, path);
 	} else if (n < MAXL * 4) {
 		snprintf(l[n++], PL, "1\t%s", path);
+	} else {
+		/* table full: replace the least-played entry so new games still get counted */
+		int low = 0;
+		for (int i = 1; i < n; i++)
+			if (atoi(l[i]) < atoi(l[low])) low = i;
+		snprintf(l[low], PL, "1\t%s", path);
 	}
 	write_lines(ACT_FILE, l, n);
 }
