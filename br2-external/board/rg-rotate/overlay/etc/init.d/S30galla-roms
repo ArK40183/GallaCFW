@@ -102,6 +102,22 @@ setup() {
 			*) [ -f "/usr/share/zoneinfo/$tz" ] && ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime ;;
 		esac
 	fi
+	# restore the brightness picked in Settings > General (percent, 1-100)
+	if [ -f "$MNT/galla/brightness" ]; then
+		read -r pct < "$MNT/galla/brightness"
+		case "$pct" in
+			''|*[!0-9]*) ;;
+			*) if [ "$pct" -ge 1 ] && [ "$pct" -le 100 ]; then
+				for bl in /sys/class/backlight/*; do
+					[ -r "$bl/max_brightness" ] || continue
+					read -r max < "$bl/max_brightness"
+					v=$((max * pct / 100)); [ "$v" -ge 1 ] || v=1
+					echo "$v" > "$bl/brightness" 2>/dev/null
+					break
+				done
+			fi ;;
+		esac
+	fi
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 
