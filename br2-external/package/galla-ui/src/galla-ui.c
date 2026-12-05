@@ -1393,6 +1393,14 @@ static void meminfo(unsigned long long *total, unsigned long long *avail)
 	if ((p = strstr(buf, "MemAvailable:"))) *avail = strtoull(p + 13, NULL, 10) * 1024;
 }
 
+/* ROMS_ROOT always exists (it is created on the RAM rootfs), so statvfs() alone cannot tell whether the card is
+ * mounted: it is a mount point only if it sits on a different device than its parent */
+static int roms_mounted(void)
+{
+	struct stat a, b;
+	return !stat(ROMS_ROOT, &a) && !stat(ROMS_ROOT "/..", &b) && a.st_dev != b.st_dev;
+}
+
 static int cmp_item_count(const void *a, const void *b)
 {
 	return ((const Item *)b)->ref - ((const Item *)a)->ref;
@@ -1526,7 +1534,7 @@ static void build(void)
 		struct statvfs v;
 		unsigned long long tot, av;
 		char a[32];
-		if (!statvfs(ROMS_ROOT, &v)) {
+		if (roms_mounted() && !statvfs(ROMS_ROOT, &v)) {
 			human_size((unsigned long long)v.f_bavail * v.f_frsize, a, sizeof(a));
 			add_item("SD card free", a, 0);
 			human_size((unsigned long long)v.f_blocks * v.f_frsize, a, sizeof(a));
