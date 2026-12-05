@@ -102,6 +102,7 @@ static void parse_cores(const char *text)
 	for (char *line = strtok(buf, "\n"); line && nsys < MAXSYS; line = strtok(NULL, "\n")) {
 		char *f[5] = { 0 };
 		int n = 0;
+		line[strcspn(line, "\r")] = 0;                 /* CRLF files: a stray \r would stick to the last extension */
 		while (*line == ' ' || *line == '\t') line++;
 		if (!*line || *line == '#') continue;
 		for (char *p = line; n < 5; ) {
