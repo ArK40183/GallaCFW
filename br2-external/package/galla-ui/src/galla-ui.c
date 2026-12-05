@@ -531,18 +531,27 @@ static int tz_apply(const char *zone)
 /* ---------------------------------------------------------------- input */
 
 enum { A_NONE, A_LEFT, A_RIGHT, A_UP, A_DOWN, A_OK, A_BACK, A_X };
-/* RG OS layout for the RG Rotate: A (confirm) = BTN_EAST 305, B (back) = BTN_SOUTH 304, X = BTN_NORTH 307, Y = BTN_WEST 308 */
-#define BTN_A_CODE  305
-#define BTN_B_CODE  304
-#define BTN_X_CODE  307
-#define BTN_Y_CODE  308
-#define BTN_L_CODE  310
-#define BTN_R_CODE  311
-#define BTN_L2_CODE 312
-#define BTN_R2_CODE 313
-#define BTN_SEL_CODE 314
-#define BTN_STA_CODE 315
-#define BTN_MNU_CODE 316
+/* Button codes come from the first-boot input mapper (ROMS:/galla/inputmap, "name=code" lines, read by galla-input-cfg too).
+ * Until a map exists they hold the RG OS layout for the RG Rotate: A = BTN_EAST 305, B = BTN_SOUTH 304, X = BTN_NORTH 307, Y = BTN_WEST 308. */
+enum { M_UP, M_DOWN, M_LEFT, M_RIGHT, M_A, M_B, M_X, M_Y, M_L, M_R, M_L2, M_R2, M_SEL, M_STA, M_MNU, M_COUNT };
+static const char *const MAP_KEY[M_COUNT]  = { "up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "l2", "r2", "select", "start", "menu" };
+static const char *const MAP_NAME[M_COUNT] = { "Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L1", "R1", "L2", "R2", "Select", "Start", "Menu" };
+static int kmap[M_COUNT] = { 544, 545, 546, 547, 305, 304, 307, 308, 310, 311, 312, 313, 314, 315, 316 };
+static int map_ok;                                    /* a complete map was loaded or just saved */
+static int mapping, map_step, raw_press = -1;         /* first-boot mapper active / button being asked for / last raw key press */
+static char map_msg[48];
+#define INPUTMAP_FILE GALLA_DIR "/inputmap"
+#define BTN_A_CODE  kmap[M_A]
+#define BTN_B_CODE  kmap[M_B]
+#define BTN_X_CODE  kmap[M_X]
+#define BTN_Y_CODE  kmap[M_Y]
+#define BTN_L_CODE  kmap[M_L]
+#define BTN_R_CODE  kmap[M_R]
+#define BTN_L2_CODE kmap[M_L2]
+#define BTN_R2_CODE kmap[M_R2]
+#define BTN_SEL_CODE kmap[M_SEL]
+#define BTN_STA_CODE kmap[M_STA]
+#define BTN_MNU_CODE kmap[M_MNU]
 
 static int evfd[16], nevfd;
 static Uint32 last_evscan;
@@ -577,16 +586,78 @@ static void scan_input(void)
 	}
 }
 
+/* Load ROMS:/galla/inputmap. Only a complete map of distinct codes counts; anything else leaves the defaults and map_ok = 0. */
+static void input_map_load(void)
+{
+	static char l[MAXL][PL];
+	int n = read_lines(INPUTMAP_FILE, l, MAXL), got[M_COUNT];
+	for (int i = 0; i < M_COUNT; i++) got[i] = -1;
+	for (int i = 0; i < n; i++) {
+		char *eq = strchr(l[i], '=');
+		if (!eq) continue;
+		*eq = 0;
+		for (int k = 0; k < M_COUNT; k++)
+			if (!strcmp(l[i], MAP_KEY[k])) got[k] = atoi(eq + 1);
+	}
+	for (int i = 0; i < M_COUNT; i++) {
+		if (got[i] < 1 || got[i] >= (int)sizeof(held)) return;
+		for (int j = 0; j < i; j++) if (got[j] == got[i]) return;
+	}
+	memcpy(kmap, got, sizeof(kmap));
+	map_ok = 1;
+}
+
+static void input_map_save(void)
+{
+	FILE *f = fopen(INPUTMAP_FILE, "w");
+	if (!f) return;
+	for (int i = 0; i < M_COUNT; i++) fprintf(f, "%s=%d\n", MAP_KEY[i], kmap[i]);
+	fclose(f);
+	sync();
+}
+
+/* one raw key press while the mapper is up: take it for the button being asked for, or say why not */
+static void mapper_press(int code)
+{
+	for (int i = 0; i < map_step; i++)
+		if (kmap[i] == code) { snprintf(map_msg, sizeof(map_msg), "Already used for %s", MAP_NAME[i]); return; }
+	kmap[map_step++] = code;
+	map_msg[0] = 0;
+	if (map_step == M_COUNT) {
+		map_ok = 1; mapping = 0;
+		input_map_save();
+		memset(held, 0, sizeof(held));
+		rep_dir = A_NONE;
+	}
+}
+
 static int code_to_action(int code)
 {
+	if (map_ok) {
+		if (code == kmap[M_LEFT])  return A_LEFT;
+		if (code == kmap[M_RIGHT]) return A_RIGHT;
+		if (code == kmap[M_UP])    return A_UP;
+		if (code == kmap[M_DOWN])  return A_DOWN;
+		if (code == kmap[M_A]) return A_OK;
+		if (code == kmap[M_B]) return A_BACK;
+		if (code == kmap[M_X]) return A_X;
+	} else {
+		if (code == BTN_DPAD_LEFT)  return A_LEFT;
+		if (code == BTN_DPAD_RIGHT) return A_RIGHT;
+		if (code == BTN_DPAD_UP)    return A_UP;
+		if (code == BTN_DPAD_DOWN)  return A_DOWN;
+		if (code == BTN_A_CODE) return A_OK;
+		if (code == BTN_B_CODE) return A_BACK;
+		if (code == BTN_X_CODE) return A_X;
+	}
 	switch (code) {
-	case BTN_DPAD_LEFT:  case KEY_LEFT:  return A_LEFT;
-	case BTN_DPAD_RIGHT: case KEY_RIGHT: return A_RIGHT;
-	case BTN_DPAD_UP:    case KEY_UP:    return A_UP;
-	case BTN_DPAD_DOWN:  case KEY_DOWN:  return A_DOWN;
-	case BTN_A_CODE: case KEY_ENTER: case KEY_SPACE: return A_OK;
-	case BTN_B_CODE: case KEY_ESC: case KEY_BACKSPACE: return A_BACK;
-	case BTN_X_CODE: case KEY_F: return A_X;
+	case KEY_LEFT:  return A_LEFT;
+	case KEY_RIGHT: return A_RIGHT;
+	case KEY_UP:    return A_UP;
+	case KEY_DOWN:  return A_DOWN;
+	case KEY_ENTER: case KEY_SPACE: return A_OK;
+	case KEY_ESC: case KEY_BACKSPACE: return A_BACK;
+	case KEY_F: return A_X;
 	}
 	return A_NONE;
 }
@@ -608,7 +679,7 @@ static int poll_input(Uint32 now)
 			if (ev.type != EV_KEY || ev.code >= sizeof(held)) continue;
 			if (ev.value == 2) continue;
 			held[ev.code] = ev.value ? 1 : 0;
-			if (ev.value) last_input = now;
+			if (ev.value) { last_input = now; raw_press = ev.code; }
 			if (!ev.value) {
 				if (rep_code == ev.code) rep_dir = A_NONE;
 				continue;
@@ -1892,8 +1963,8 @@ static void draw_list(float dt, Uint32 now)
 
 static void draw_tester(void)
 {
-	static const struct { int code; const char *name; } B[] = {
-		{ BTN_DPAD_UP, "Up" }, { BTN_DPAD_DOWN, "Down" }, { BTN_DPAD_LEFT, "Left" }, { BTN_DPAD_RIGHT, "Right" },
+	const struct { int code; const char *name; } B[] = {
+		{ kmap[M_UP], "Up" }, { kmap[M_DOWN], "Down" }, { kmap[M_LEFT], "Left" }, { kmap[M_RIGHT], "Right" },
 		{ BTN_A_CODE, "A" }, { BTN_B_CODE, "B" }, { BTN_X_CODE, "X" }, { BTN_Y_CODE, "Y" },
 		{ BTN_L_CODE, "L1" }, { BTN_R_CODE, "R1" }, { BTN_L2_CODE, "L2" }, { BTN_R2_CODE, "R2" },
 		{ BTN_SEL_CODE, "Select" }, { BTN_STA_CODE, "Start" }, { BTN_MNU_CODE, "Menu" },
@@ -1908,6 +1979,21 @@ static void draw_tester(void)
 		text(B[i].name, 1, on ? K_WHITE : K_DIM, x + cw / 2, y + 6 + (on ? 2 : 0), T_C, 255);
 	}
 	text("Hold Select + Start to exit", 1, K_DIM, LW / 2, y0 + 4 * (chh + gap) + 8, T_C, 255);
+}
+
+/* First-boot mapper: asks for each button in turn so the launcher and RetroArch agree on the real key codes. */
+static void draw_mapper(void)
+{
+	char buf[32];
+	int bw = 160, bx = (LW - bw) / 2;
+	text("First boot: map your buttons", 1, K_WHITE, LW / 2, 34, T_C, 255);
+	text("Press the button for", 1, K_DIM, LW / 2, 72, T_C, 255);
+	text(MAP_NAME[map_step], 4, K_WHITE, LW / 2, 92, T_C | T_BOLD, 255);
+	snprintf(buf, sizeof(buf), "%d / %d", map_step + 1, M_COUNT);
+	text(buf, 1, K_DIM, LW / 2, 146, T_C, 255);
+	rect(bx, 164, bw, 6, K_PANEL);
+	rect(bx, 164, bw * map_step / M_COUNT, 6, K_RED);
+	text(map_msg, 1, K_REDL, LW / 2, 184, T_C, 255);
 }
 
 /* ------------------------------------------------------------- dialogs */
@@ -1954,6 +2040,12 @@ static void do_power(int what)
 
 static void draw_frame(float dt, float t, Uint32 now, float fade)
 {
+	if (mapping) {
+		draw_background(dt, t);
+		draw_header("Input Setup", 0);
+		draw_mapper();
+		return;
+	}
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
@@ -2224,6 +2316,8 @@ static int ui_init(void)
 int main(void)
 {
 	if (ui_init()) return 1;
+	input_map_load();
+	mapping = !map_ok && access(GALLA_DIR, W_OK) == 0;   /* no writable card: nothing to save to, keep the defaults */
 
 	Uint32 prev = SDL_GetTicks();
 	float t = 0, fade = 1.f;
@@ -2240,13 +2334,20 @@ int main(void)
 
 		if (!quit) {
 			int act = poll_input(now);
+			if (mapping) {
+				if (raw_press >= 0) mapper_press(raw_press);
+				act = A_NONE; rep_dir = A_NONE;
+			}
+			raw_press = -1;
 			if (asleep) {
 				if (last_input != slept_mark) { screen_wake(); rep_dir = A_NONE; }   /* the waking press is swallowed */
 				act = A_NONE;
-			} else if (timeout_get() && scr != S_TESTER && now - last_input >= (Uint32)timeout_get() * 1000u) {
+			} else if (timeout_get() && !mapping && scr != S_TESTER && now - last_input >= (Uint32)timeout_get() * 1000u) {
 				screen_sleep(last_input);
 			}
-			if (notice[0][0]) {
+			if (mapping) {
+				/* mapper owns the input until every button is set */
+			} else if (notice[0][0]) {
 				if (act == A_OK || act == A_BACK) notice[0][0] = 0;
 			} else if (confirm) {
 				if (act == A_OK) { do_power(confirm); confirm = 0; }
