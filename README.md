@@ -6,6 +6,18 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 (branch `rg-rotate`, `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by
 [`beebono/rg-rotate-linux`](https://github.com/beebono/rg-rotate-linux).
 
+## Features
+
+- **Minimal, fast boot:** the whole OS runs from RAM (initramfs inside the kernel `Image`), with a boot logo on screen the moment the display driver comes up.
+- **Zero-setup SD card:** first boot creates a FAT32 `ROMS` partition in the free space, with one folder per system, plus `bios`, saves, states, covers and apps folders. Disks without a `GALLA` partition are never touched, so the internal eMMC is safe.
+- **12 systems out of the box:** Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD and WonderSwan / Color, via Gambatte, mGBA, Beetle NGP, Genesis Plus GX and Beetle WonderSwan. Add more by editing one config file ([Cores](#cores)).
+- **Pixel-art launcher:** a 1:1 layout for the RG Rotate's 720x720 screen, cover art with generated fallbacks, favourites, history, play counts and sortable game lists ([Launcher](#launcher)).
+- **BIOS checks:** the launcher tells you which BIOS file a system needs instead of silently failing ([BIOS files](#bios-files)).
+- **Settings you can tweak on the device:** timezone, 12/24-hour clock, battery percentage, hide empty systems, game list sort, brightness, volume and screen timeout. On General Settings, **Left/Right** nudge the highlighted value by one (e.g. brightness 10% to 11%), while **A** cycles or toggles it as before. All values are saved on the ROMS card.
+- **Safe updates without reflashing:** drop `update.tar` into `ROMS:/update/` and reboot. It is checksummed, validated and swapped in atomically, with a progress bar and no boot loops ([Updating](#updating)).
+- **Automatic GPU and audio setup:** RetroArch starts with the right sound card un-muted and falls back to a working GPU driver if Mesa picks software rendering ([Performance](#performance-retroarch-running-at-a-few-fps)).
+- **Hackable from a PC:** custom boot logo, per-device RetroArch overrides (`retroarch-user.cfg`), an environment file (`env.sh`), launcher scripts in `galla/apps`, and a `retroarch-last.log` that explains slow games.
+
 ## How it boots
 
 1. Kernel boots with the whole OS as an initramfs embedded in the `Image` (RAM only).
