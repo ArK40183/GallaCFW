@@ -949,13 +949,33 @@ static void draw_battery(int xr, int y)
 
 #define MARGIN 8
 
+/* 12/24-hour clock, saved as "12" or "24" in ROMS:/galla/clockfmt */
+#define CLOCK_FILE GALLA_DIR "/clockfmt"
+static int clock24 = -1;                              /* -1 = not loaded yet */
+
+static int clock_is24(void)
+{
+	if (clock24 < 0) {
+		char v[16];
+		clock24 = !read_file(CLOCK_FILE, v, sizeof(v)) && !strncmp(v, "24", 2);
+	}
+	return clock24;
+}
+
+static void clock_toggle(void)
+{
+	FILE *f;
+	clock24 = !clock_is24();
+	if ((f = fopen(CLOCK_FILE, "w"))) { fprintf(f, "%d\n", clock24 ? 24 : 12); fclose(f); }
+}
+
 static void draw_header(const char *title, int big)
 {
 	char tm[32];
 	time_t now = time(NULL);
 	struct tm lt;
 	localtime_r(&now, &lt);
-	strftime(tm, sizeof(tm), "%I:%M %p", &lt);
+	strftime(tm, sizeof(tm), clock_is24() ? "%H:%M" : "%I:%M %p", &lt);
 	text(tm, 1, K_WHITE, MARGIN, 6, T_L, 255);
 	if (title) {
 		if (big) text(title, 2, K_WHITE, LW / 2, 3, T_C | T_BOLD, 255);
@@ -1321,6 +1341,7 @@ static void build(void)
 		if (ctx == 0) {                              /* General Settings */
 			tz_current(buf, sizeof(buf));
 			add_item("Timezone", buf, 0);
+			add_item("Clock format", clock_is24() ? "24-hour" : "12-hour", 1);
 		}
 		break;
 	case S_TZ: {
@@ -1696,7 +1717,11 @@ static void handle_ok(int *quit)
 		enter(INFO_TARGET[items[sel].ref], 0);
 		break;
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
-	case S_CFGPAGE: if (ctx == 0 && nitems) enter(S_TZ, 0); break;
+	case S_CFGPAGE:
+		if (ctx != 0 || !nitems) break;
+		if (items[sel].ref == 0) enter(S_TZ, 0);
+		else { clock_toggle(); build(); }                    /* flip 12/24-hour and refresh the value */
+		break;
 	case S_TZ:
 		if (nitems && !tz_apply(items[sel].label)) go_back();   /* back to General Settings, showing the new zone */
 		break;
