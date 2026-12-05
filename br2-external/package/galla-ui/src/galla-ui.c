@@ -1066,7 +1066,7 @@ static void bl_cycle(void)
 {
 	int cur = bl_percent(), next;
 	if (cur < 0) return;
-	next = (cur + 5) / 10 * 10 + 10;
+	next = cur / 10 * 10 + 10;                         /* always the next step strictly above cur */
 	bl_set(next > 100 ? 10 : next);
 }
 
