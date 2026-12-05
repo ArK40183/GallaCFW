@@ -47,7 +47,7 @@ hat_of() {
 
 # $1 = joydev axis number of the hat (or -1). stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
 binds() {
-	awk -v bpl="$BPL" -v hat="${1:--1}" -v spec="$SPEC" '
+	awk -v bpl="$BPL" -v hat="${1:--1}" -v spec="$SPEC" -v du="$m_up" -v dd="$m_down" -v dl="$m_left" -v dr="$m_right" '
 	BEGIN {
 		BIT[0] = 1; BIT[1] = 2; BIT[2] = 4; BIT[3] = 8     # no "2 ^ b": BusyBox awk without libm rejects ^
 		# Pad buttons (input_player1_<name>_btn). No analog sticks (no axes); L3/R3 are bound only if the pad reports them.
@@ -67,6 +67,18 @@ binds() {
 		}
 	}
 	END {
+		# D-pad reported as plain arrow keys (KEY_UP 103, KEY_LEFT 105, KEY_RIGHT 106, KEY_DOWN 108) instead of BTN_DPAD_*:
+		# use those codes for every bind that points at a d-pad direction the pad does not have
+		if (!(du in set) && !(dd in set) && !(dl in set) && !(dr in set) && (103 in set) && (108 in set) && (105 in set) && (106 in set)) {
+			for (i = 1; i <= nb; i++) {
+				split(B[i], kv, ":")
+				if (kv[2] + 0 == du) B[i] = kv[1] ":103"
+				else if (kv[2] + 0 == dd) B[i] = kv[1] ":108"
+				else if (kv[2] + 0 == dl) B[i] = kv[1] ":105"
+				else if (kv[2] + 0 == dr) B[i] = kv[1] ":106"
+			}
+			du = 103; dd = 108; dl = 105; dr = 106
+		}
 		ok = 0
 		for (i = 1; i <= nb; i++) { split(B[i], kv, ":"); if (kv[1] !~ /^hk_/ && (kv[2] + 0) in set) ok = 1 }
 		if (!ok) exit 1
@@ -84,30 +96,45 @@ binds() {
 			if (hk) name = substr(name, 4)
 			key = hk ? "input_" name : "input_player1_" name
 			printf "%s_btn = \"%s\"\n", key, v
-			# no BTN_DPAD_* keys but a hat: joydev (linuxraw) reports it as two axes, bound with _axis = "-N" / "+N"
-			if (v == "nul" && hat >= 0 && (name == "up" || name == "down" || name == "left" || name == "right")) {
-				k = (name == "up") ? 0 : (name == "down") ? 1 : (name == "left") ? 2 : 3
-				ax = (k < 2) ? hat + 1 : hat
-				printf "%s_axis = \"%s%d\"\n", key, (k % 2 == 0) ? "-" : "+", ax
+			# No joydev button for this input. If it is a d-pad direction (or a hotkey bound to one) there are two ways out:
+			# - the pad has a hat (ABS_HAT0X/Y): joydev reports it as two axes, bound with _axis = "-N" / "+N"
+			# - the d-pad is plain KEY_UP/DOWN/LEFT/RIGHT (codes below BTN_MISC, which joydev never exposes): the RetroArch
+			#   udev keyboard driver sees those, so bind the matching key name (and ask the shell to tag the pad as a keyboard)
+			if (v == "nul") {
+				code = kv[2] + 0
+				k = (name == "up" || code == du) ? 0 : (name == "down" || code == dd) ? 1 : (name == "left" || code == dl) ? 2 : (name == "right" || code == dr) ? 3 : -1
+				if (k >= 0 && hat >= 0) {
+					ax = (k < 2) ? hat + 1 : hat
+					printf "%s_axis = \"%s%d\"\n", key, (k % 2 == 0) ? "-" : "+", ax
+				} else if (k >= 0 && !hk && (code == 103 || code == 108 || code == 105 || code == 106)) {
+					printf "input_player1_%s = \"%s\"\n", name, (k == 0) ? "up" : (k == 1) ? "down" : (k == 2) ? "left" : "right"
+					kbd = 1
+				}
 			}
 		}
+		if (kbd) print "#kbd 1"
 	}'
 }
 
 has_joy_tag() { udevadm info -q property -n "$1" 2>/dev/null | grep -q '^ID_INPUT_JOYSTICK=1'; }
+has_key_tag() { udevadm info -q property -n "$1" 2>/dev/null | grep -q '^ID_INPUT_KEY=1'; }
 
+# $3 = 1 when the d-pad is plain arrow keys: the udev driver then also needs ID_INPUT_KEY=1 on the pad
 tag_joystick() {
-	node="$1"; d="$2"
-	has_joy_tag "$node" && return 0
+	node="$1"; d="$2"; kbd="${3:-0}"
+	need_key=0; [ "$kbd" = 1 ] && ! has_key_tag "$node" && need_key=1
+	if has_joy_tag "$node" && [ "$need_key" = 0 ]; then return 0; fi
 	name="$(sed 's/"/\\"/g' "$d/device/name" 2>/dev/null)"
 	if [ -n "$name" ]; then
 		mkdir -p /run/udev/rules.d
-		printf 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="%s", ENV{ID_INPUT_JOYSTICK}="1"\n' "$name" \
-			> /run/udev/rules.d/90-galla-pad.rules
+		{
+			printf 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="%s", ENV{ID_INPUT_JOYSTICK}="1"\n' "$name"
+			[ "$kbd" = 1 ] && printf 'SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="%s", ENV{ID_INPUT_KEY}="1", ENV{ID_INPUT_KEYBOARD}="1"\n' "$name"
+		} > /run/udev/rules.d/90-galla-pad.rules
 		udevadm control --reload 2>/dev/null
 		udevadm trigger --action=change --subsystem-match=input 2>/dev/null
 		udevadm settle --timeout=3 2>/dev/null
-		has_joy_tag "$node" && return 0
+		if has_joy_tag "$node" && { [ "$kbd" != 1 ] || has_key_tag "$node"; }; then return 0; fi
 	fi
 	# udevd missing or too slow: write the udev database entry the joypad driver looks for
 	devno="$(cat "$d/dev" 2>/dev/null)"
@@ -116,6 +143,7 @@ tag_joystick() {
 		f="/run/udev/data/c$devno"
 		[ -f "$f" ] || echo "I:1" > "$f"
 		grep -q '^E:ID_INPUT_JOYSTICK=1' "$f" || printf 'E:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\n' >> "$f"
+		if [ "$kbd" = 1 ]; then grep -q '^E:ID_INPUT_KEY=1' "$f" || printf 'E:ID_INPUT_KEY=1\nE:ID_INPUT_KEYBOARD=1\n' >> "$f"; fi
 	fi
 	return 0
 }
@@ -123,7 +151,7 @@ tag_joystick() {
 # Pick the event device that carries the most pad keys (a board can have several: power/volume keys, headset jack,
 # the pad itself...), not just the first one that has any. Then find its joydev node: RetroArch's linuxraw driver opens
 # /dev/input/js0, js1, ... and player 1 would otherwise be whichever of them comes first, which may not be the pad.
-best=""; bestscore=-1; bestout=""; besthat=-1
+best=""; bestscore=-1; bestout=""; besthat=-1; bestkbd=0
 for d in "$SYS"/event*; do
 	[ -r "$d/device/capabilities/key" ] || continue
 	hat=-1
@@ -133,6 +161,7 @@ for d in "$SYS"/event*; do
 	[ "${score:-0}" -gt "$bestscore" ] || continue
 	best="$d"; bestscore="$score"; besthat="$hat"
 	bestout="$(echo "$raw" | grep -v '^#')"
+	bestkbd=0; echo "$raw" | grep -q '^#kbd' && bestkbd=1
 done
 
 if [ -z "$best" ]; then
@@ -142,7 +171,7 @@ fi
 
 d="$best"
 echo "galla-input-cfg: gamepad $(cat "$d/device/name" 2>/dev/null) ($(basename "$d")), $bestscore of 26 binds found, hat axis $besthat" >&2
-[ -z "$GALLA_SYS_INPUT" ] && tag_joystick "/dev/input/$(basename "$d")" "$d"
+[ -z "$GALLA_SYS_INPUT" ] && tag_joystick "/dev/input/$(basename "$d")" "$d" "$bestkbd"
 
 js=""
 for j in "$d"/device/js[0-9]*; do
