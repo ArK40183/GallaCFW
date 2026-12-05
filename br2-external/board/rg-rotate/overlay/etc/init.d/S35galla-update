@@ -41,6 +41,7 @@ find_part() {
 
 cleanup() {
 	rm -rf "$STAGE"
+	rm -f "$UPD/.list" "$UPD/.names"
 	umount "$BOOT" 2>/dev/null
 	[ -n "$WD" ] && kill "$WD" 2>/dev/null
 	WD=""
