@@ -930,6 +930,26 @@ static void update_battery(Uint32 now)
 }
 
 /* 15x7 battery, right edge at xr */
+/* hide systems with no games from the Systems list; saved as "1"/"0" in ROMS:/galla/hideempty, on by default */
+#define HIDEEMPTY_FILE GALLA_DIR "/hideempty"
+static int hide_empty = -1;                           /* -1 = not loaded yet */
+
+static int hide_empty_on(void)
+{
+	if (hide_empty < 0) {
+		char v[16];
+		hide_empty = read_file(HIDEEMPTY_FILE, v, sizeof(v)) || v[0] != '0';
+	}
+	return hide_empty;
+}
+
+static void hide_empty_toggle(void)
+{
+	FILE *f;
+	hide_empty = !hide_empty_on();
+	if ((f = fopen(HIDEEMPTY_FILE, "w"))) { fprintf(f, "%d\n", hide_empty); fclose(f); }
+}
+
 /* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
 #define BATTPCT_FILE GALLA_DIR "/battpct"
 static int battpct_on = -1;                           /* -1 = not loaded yet */
@@ -1222,7 +1242,7 @@ static void build(void)
 		snprintf(buf, sizeof(buf), "%d", ngames);
 		add_item(SYS_NAME_ALL, buf, SYS_ALL);
 		for (int s = 0; s < nsys; s++) {
-			if (!cnt[s]) continue;               /* only systems that have games; All Games always stays */
+			if (!cnt[s] && hide_empty_on()) continue;   /* All Games always stays */
 			snprintf(buf, sizeof(buf), "%d", cnt[s]);
 			add_item(systems[s].name, buf, s);
 		}
@@ -1364,6 +1384,7 @@ static void build(void)
 			add_item("Timezone", buf, 0);
 			add_item("Clock format", clock_is24() ? "24-hour" : "12-hour", 1);
 			add_item("Battery percentage", battpct_shown() ? "Shown" : "Hidden", 2);
+			add_item("Hide empty systems", hide_empty_on() ? "On" : "Off", 3);
 		}
 		break;
 	case S_TZ: {
@@ -1743,7 +1764,11 @@ static void handle_ok(int *quit)
 		if (ctx != 0 || !nitems) break;
 		if (items[sel].ref == 0) enter(S_TZ, 0);
 		else {
-			if (items[sel].ref == 1) clock_toggle(); else battpct_toggle();
+			switch (items[sel].ref) {
+			case 1: clock_toggle(); break;
+			case 2: battpct_toggle(); break;
+			case 3: hide_empty_toggle(); break;
+			}
 			build();                                         /* refresh the shown value */
 		}
 		break;
