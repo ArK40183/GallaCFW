@@ -120,6 +120,7 @@ int main(int argc, char **argv)
 	snap("tester", 12);
 	scr = S_MAIN; sp = 0; sel = 6; confirm = 1; snap("confirm_reboot", 12);
 	confirm = 2; sel = 7; snap("confirm_shutdown", 12);
+	mapping = 1; map_step = 3; snprintf(map_msg, sizeof(map_msg), "Already used for A"); snap("mapper", 12); mapping = 0;
 	/* empty states */
 	confirm = 0; scr = S_MAIN; sp = 0;
 	if (system("rm -f " FAV_FILE)) return 1;
