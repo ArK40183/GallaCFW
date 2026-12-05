@@ -306,8 +306,10 @@ static void scan_roms(void)
 		while ((e = readdir(d))) {
 			if (e->d_name[0] == '.' || !has_rom_ext(&systems[s], e->d_name)) continue;
 			if (ngames == capgames) {
-				capgames = capgames ? capgames * 2 : 64;
-				games = realloc(games, capgames * sizeof(Game));
+				int ncap = capgames ? capgames * 2 : 64;
+				Game *ng = realloc(games, ncap * sizeof(Game));
+				if (!ng) break;                    /* out of memory: keep what we have */
+				games = ng; capgames = ncap;
 			}
 			Game *g = &games[ngames++];
 			memset(g, 0, sizeof(*g));
@@ -938,9 +940,18 @@ static const char *CONFIG_LABEL[7] = {
 
 static Item *add_item(const char *label, const char *value, int ref)
 {
+	static Item spare;                                 /* out-of-memory sink so callers never see NULL */
 	if (nitems == capitems) {
-		capitems = capitems ? capitems * 2 : 64;
-		items = realloc(items, capitems * sizeof(Item));
+		int ncap = capitems ? capitems * 2 : 64;
+		Item *ni = realloc(items, ncap * sizeof(Item));
+		if (!ni) {
+			Item *it = &spare;
+			snprintf(it->label, sizeof(it->label), "%s", label);
+			snprintf(it->value, sizeof(it->value), "%s", value ? value : "");
+			it->ref = ref;
+			return it;
+		}
+		items = ni; capitems = ncap;
 	}
 	Item *it = &items[nitems++];
 	snprintf(it->label, sizeof(it->label), "%s", label);
