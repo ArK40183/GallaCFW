@@ -950,6 +950,60 @@ static void hide_empty_toggle(void)
 	if ((f = fopen(HIDEEMPTY_FILE, "w"))) { fprintf(f, "%d\n", hide_empty); fclose(f); }
 }
 
+/* game list order: 0 = A-Z, 1 = most played, 2 = recently played; saved in ROMS:/galla/sortmode */
+#define SORT_FILE GALLA_DIR "/sortmode"
+enum { SORT_AZ, SORT_PLAYS, SORT_RECENT, SORT_COUNT };
+static const char *const SORT_NAME[SORT_COUNT] = { "A-Z", "Most played", "Recently played" };
+static int sort_mode = -1;                            /* -1 = not loaded yet */
+
+static int sort_get(void)
+{
+	if (sort_mode < 0) {
+		char v[16];
+		sort_mode = !read_file(SORT_FILE, v, sizeof(v)) ? atoi(v) : 0;
+		if (sort_mode < 0 || sort_mode >= SORT_COUNT) sort_mode = SORT_AZ;
+	}
+	return sort_mode;
+}
+
+static void sort_cycle(void)
+{
+	FILE *f;
+	sort_mode = (sort_get() + 1) % SORT_COUNT;
+	if ((f = fopen(SORT_FILE, "w"))) { fprintf(f, "%d\n", sort_mode); fclose(f); }
+}
+
+static const int *sort_key;                           /* per-game rank for the comparator; higher sorts first */
+
+static int cmp_sorted(const void *a, const void *b)
+{
+	int ia = *(const int *)a, ib = *(const int *)b;
+	if (sort_key[ia] != sort_key[ib]) return sort_key[ib] - sort_key[ia];
+	return strcasecmp(games[ia].title, games[ib].title);
+}
+
+/* fill key[] for the active sort mode (all zero for A-Z, which is games[]'s own order) */
+static void sort_keys(int *key)
+{
+	static char l[MAXL * 4][PL];
+	int n;
+
+	if (sort_get() == SORT_PLAYS) {
+		n = read_lines(ACT_FILE, l, MAXL * 4);
+		for (int i = 0; i < n; i++) {
+			char *t = strchr(l[i], '\t');
+			int gi = t ? find_game(t + 1) : -1;
+			if (gi >= 0) key[gi] = atoi(l[i]);
+		}
+	} else if (sort_get() == SORT_RECENT) {
+		n = read_lines(HIST_FILE, l, MAXL);
+		for (int i = 0; i < n; i++) {
+			int gi = find_game(l[i]);
+			if (gi >= 0) key[gi] = MAXL - i;      /* newest first; never played = 0 = last */
+		}
+	}
+}
+
 /* show the number beside the battery icon; saved as "1"/"0" in ROMS:/galla/battpct, on by default */
 #define BATTPCT_FILE GALLA_DIR "/battpct"
 static int battpct_on = -1;                           /* -1 = not loaded yet */
@@ -1248,11 +1302,26 @@ static void build(void)
 		}
 		break;
 	}
-	case S_GAMES:
+	case S_GAMES: {
+		int *order = malloc((ngames ? ngames : 1) * sizeof(int)), *key = calloc(ngames ? ngames : 1, sizeof(int)), n = 0;
 		for (int i = 0; i < ngames; i++)
-			if (ctx == SYS_ALL || games[i].sys == ctx)
-				add_item(games[i].title, is_fav(games[i].path) ? FAV_STAR : "", i);
+			if (order && (ctx == SYS_ALL || games[i].sys == ctx)) order[n++] = i;
+		if (!order) {                                 /* no memory for the order table: plain A-Z */
+			for (int i = 0; i < ngames; i++)
+				if (ctx == SYS_ALL || games[i].sys == ctx)
+					add_item(games[i].title, is_fav(games[i].path) ? FAV_STAR : "", i);
+		} else {
+			if (key && sort_get() != SORT_AZ) {
+				sort_keys(key);
+				sort_key = key;
+				qsort(order, n, sizeof(int), cmp_sorted);
+			}
+			for (int k = 0; k < n; k++)
+				add_item(games[order[k]].title, is_fav(games[order[k]].path) ? FAV_STAR : "", order[k]);
+		}
+		free(order); free(key);
 		break;
+	}
 	case S_FAVS: add_game_items(FAV_FILE); break;
 	case S_HIST: add_game_items(HIST_FILE); break;
 	case S_APPS: {
@@ -1385,6 +1454,7 @@ static void build(void)
 			add_item("Clock format", clock_is24() ? "24-hour" : "12-hour", 1);
 			add_item("Battery percentage", battpct_shown() ? "Shown" : "Hidden", 2);
 			add_item("Hide empty systems", hide_empty_on() ? "On" : "Off", 3);
+			add_item("Game list sort", SORT_NAME[sort_get()], 4);
 		}
 		break;
 	case S_TZ: {
@@ -1768,6 +1838,7 @@ static void handle_ok(int *quit)
 			case 1: clock_toggle(); break;
 			case 2: battpct_toggle(); break;
 			case 3: hide_empty_toggle(); break;
+			case 4: sort_cycle(); break;
 			}
 			build();                                         /* refresh the shown value */
 		}
