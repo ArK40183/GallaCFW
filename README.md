@@ -295,6 +295,27 @@ Reading it:
   `retroarch.cfg` also carries RG OS's fixed binds as defaults in case no pad is detected. The generated binds and any
   detection message are copied to `ROMS:/galla/retroarch-last.log` after each game.
 
+### Built-in serial pad
+
+The RG Rotate's own buttons are not a kernel input device: a controller reports them over a UART. `galla-serialpad`
+(`br2-external/package/galla-serialpad`) reads that UART and re-creates the pad through `/dev/uinput` as `galla-serialpad`
+with the same 17 keys as RG OS (`BTN_SOUTH` 304 ... `BTN_DPAD_RIGHT` 547). It always registers all 17, so joydev numbers
+them 0-16, which is exactly what the defaults in `retroarch.cfg` expect, and `galla-ui` and `galla-input-cfg` pick it up
+like any other pad. `S31galla-serialpad` starts it after the ROMS card is mounted and before the launcher; its log is
+included in `ROMS:/galla/retroarch-last.log`.
+
+The kernel needs `CONFIG_INPUT_UINPUT` and `CONFIG_SERIAL_SPRD` (both added to `linux.fragment`), and the device tree must
+enable the UART the pad controller sits on.
+
+**The frame layout in `etc/galla/serialpad.conf` is an unverified placeholder** (`AA 55 <mask lo> <mask hi> <xor>` on
+`/dev/ttyS1` at 115200). Match it to the real pad without rebuilding:
+
+1. Run `galla-serialpad -c /etc/galla/serialpad.conf --dump` and press buttons: it prints the raw bytes and what it decoded.
+2. Put the port, baud, `sync`, `frame_len`, `mask_offset`/`mask_bytes`, `checksum`, `invert` and the `bitN = <button>` map in
+   `ROMS:/galla/serialpad.conf` (read after the built-in file) and reboot.
+
+Test the frame parser on a PC with `br2-external/package/galla-serialpad/tests/run.sh`.
+
 ### Gamepad driver: linuxraw
 
 Like RG OS, `retroarch.cfg` sets `input_joypad_driver = "linuxraw"` (kernel joydev, `/dev/input/js*`; `CONFIG_INPUT_JOYDEV=y`
