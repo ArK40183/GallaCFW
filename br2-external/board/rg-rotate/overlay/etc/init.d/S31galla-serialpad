@@ -1,0 +1,28 @@
+#!/bin/sh
+# Start the serial-pad bridge after the ROMS card is mounted (S30) so ROMS:/galla/serialpad.conf can override the
+# built-in config, and before galla-session starts the launcher. Log: /run/galla/serialpad.log (copied into
+# ROMS:/galla/retroarch-last.log by galla-session).
+BIN=/usr/bin/galla-serialpad
+PIDF=/run/galla/serialpad.pid
+case "$1" in
+  start)
+	[ -x "$BIN" ] || exit 0
+	mkdir -p /run/galla
+	[ -e /dev/uinput ] || [ -e /dev/input/uinput ] || modprobe uinput 2>/dev/null
+	set -- -c /etc/galla/serialpad.conf
+	[ -f /mnt/ROMS/galla/serialpad.conf ] && set -- "$@" -c /mnt/ROMS/galla/serialpad.conf
+	"$BIN" "$@" >/run/galla/serialpad.log 2>&1 &
+	echo $! >"$PIDF"
+	# Give the pad up to ~3s to appear so the launcher's first input scan already finds it.
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+		grep -qs galla-serialpad /sys/class/input/input*/name && break
+		kill -0 "$(cat "$PIDF")" 2>/dev/null || break
+		sleep 0.25
+	done
+	;;
+  stop)
+	[ -f "$PIDF" ] && kill "$(cat "$PIDF")" 2>/dev/null
+	rm -f "$PIDF"
+	;;
+esac
+exit 0
