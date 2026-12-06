@@ -166,7 +166,7 @@ while :; do
 		done
 		perf_off
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
+		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 		dump_dmesg last
 	elif [ "$rc" != 0 ]; then
