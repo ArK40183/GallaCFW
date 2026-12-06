@@ -1,0 +1,8 @@
+config BR2_PACKAGE_GALLA_SERIALPAD
+	bool "galla-serialpad"
+	help
+	  Userspace driver for the RG Rotate's built-in pad, which hangs off a
+	  UART instead of the kernel input layer. Reads button frames from the
+	  serial port and re-creates the pad through /dev/uinput with the 17
+	  keys RG OS exposes, so galla-ui and RetroArch (joydev) see it as a
+	  normal gamepad.
