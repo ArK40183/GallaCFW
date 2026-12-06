@@ -151,15 +151,18 @@ tag_joystick() {
 # Pick the event device that carries the most pad keys (a board can have several: power/volume keys, headset jack,
 # the pad itself...), not just the first one that has any. Then find its joydev node: RetroArch's linuxraw driver opens
 # /dev/input/js0, js1, ... and player 1 would otherwise be whichever of them comes first, which may not be the pad.
-best=""; bestscore=-1; bestout=""; besthat=-1; bestkbd=0
+best=""; bestscore=-1; bestrank=-1; bestout=""; besthat=-1; bestkbd=0
 for d in "$SYS"/event*; do
 	[ -r "$d/device/capabilities/key" ] || continue
 	hat=-1
 	[ -r "$d/device/capabilities/abs" ] && hat="$(hat_of < "$d/device/capabilities/abs")"
 	raw="$(binds "$hat" < "$d/device/capabilities/key")" || continue
 	score="$(echo "$raw" | sed -n 's/^#score //p')"
-	[ "${score:-0}" -gt "$bestscore" ] || continue
-	best="$d"; bestscore="$score"; besthat="$hat"
+	# The built-in serial pad (galla-serialpad) always wins over any other pad that happens to have keys
+	rank="${score:-0}"
+	[ "$(cat "$d/device/name" 2>/dev/null)" = "galla-serialpad" ] && rank=$((rank + 1000))
+	[ "$rank" -gt "$bestrank" ] || continue
+	best="$d"; bestscore="${score:-0}"; bestrank="$rank"; besthat="$hat"
 	bestout="$(echo "$raw" | grep -v '^#')"
 	bestkbd=0; echo "$raw" | grep -q '^#kbd' && bestkbd=1
 done
