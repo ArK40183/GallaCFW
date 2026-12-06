@@ -1,4 +1,5 @@
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-display/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/galla-serialpad/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-ui/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-cores/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/galla-retroarch/Config.in"
