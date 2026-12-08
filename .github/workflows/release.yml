@@ -227,6 +227,11 @@ jobs:
       KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
       UBOOT_URL: ${{ inputs.uboot_url || 'https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img' }}
     steps:
+      - name: Check out GallaOS (full history, for the changelog)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download release assets
         uses: actions/download-artifact@v4
         with:
@@ -240,10 +245,23 @@ jobs:
           test -s release-assets/update.tar
           test -s release-assets/SHA256SUMS
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+
+          # Changelog: every commit since the previous tag (release or pre-release), newest first.
+          prev="$(git describe --tags --abbrev=0 --exclude "$RELEASE_TAG" "$GITHUB_SHA" 2>/dev/null || true)"
+          if [[ -n "$prev" ]]; then
+            range="${prev}..${GITHUB_SHA}"
+            full="**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${RELEASE_TAG}"
+          else
+            range="$GITHUB_SHA"
+            full=""
+          fi
+          CHANGELOG="$(git log --no-merges --max-count=100 --pretty='format:- %s (%h)' "$range")"
+          [[ -n "$CHANGELOG" ]] || CHANGELOG="- No changes since ${prev:-the start of the project}."
+
           cat > RELEASE_NOTES.md <<EOF
           # GallaOS ${GALLA_VERSION}
 
-          GallaOS is a minimal, fast-booting Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618). The whole OS runs from RAM, with a pixel-art launcher and RetroArch cores for Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD and WonderSwan / Color.
+          GallaOS is a minimal, fast-booting Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618).
 
           ## Downloads
 
@@ -280,7 +298,9 @@ jobs:
 
           ## Changelog
 
-          GitHub-generated release notes are included below.
+          ${CHANGELOG}
+
+          ${full}
           EOF
 
       - name: Create GitHub Release
@@ -290,7 +310,7 @@ jobs:
           name: GallaOS ${{ env.GALLA_VERSION }}
           target_commitish: ${{ github.sha }}
           body_path: RELEASE_NOTES.md
-          generate_release_notes: true
+          generate_release_notes: false
           draft: false
           prerelease: ${{ inputs.prerelease }}
           make_latest: ${{ !inputs.prerelease }}
