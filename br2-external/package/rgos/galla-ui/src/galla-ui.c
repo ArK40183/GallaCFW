@@ -96,7 +96,9 @@ static const char *const DEFAULT_CORES =
 	"ws|WonderSwan|WS|mednafen_wswan_libretro.so|.ws .pc2 .zip\n"
 	"nes|Nintendo NES / Famicom|NES|fceumm_libretro.so|.nes .unf .unif .zip\n"
 	"fds|Famicom Disk System|FDS|fceumm_libretro.so|.fds .qd .zip\n"
-	"snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc .smc .swc .fig .zip\n";
+	"snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc .smc .swc .fig .zip\n"
+	"pce|PC Engine / TurboGrafx-16|PCE|mednafen_pce_fast_libretro.so|.pce .sgx .zip\n"
+	"pcecd|PC Engine CD|PCECD|mednafen_pce_fast_libretro.so|.cue .chd .zip\n";
 
 /* big enough for a cores.conf with many systems and comments; a smaller buffer silently drops the lines past it */
 #define CONF_BUF 8192
