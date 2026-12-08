@@ -9,5 +9,6 @@ source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-gambatte/Config.in
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-mgba/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-genesis-plus-gx/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-wswan/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-fceumm/Config.in"
 
 endmenu
