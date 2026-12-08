@@ -997,6 +997,7 @@ static const struct { const char *name; int hue; float sat; } THEMES[] = {
 };
 #define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
 static int theme;
+static int font_large;                  /* Settings > Customisation > Font size: 0 Normal, 1 Large */
 
 static Col tint(Col c)
 {
@@ -1324,6 +1325,27 @@ static void theme_step(int dir)
 	if (tex_bg) { SDL_DestroyTexture(tex_bg); tex_bg = NULL; }
 	bake_icons();
 	bake_bg();
+}
+
+/* ------------------------------------------------------- font size */
+
+#define FONT_FILE GALLA_DIR "/fontsize"
+
+static void fontsize_load(void)
+{
+	char v[16];
+	font_large = 0;
+	if (!read_file(FONT_FILE, v, sizeof(v))) {
+		v[strcspn(v, "\r\n")] = 0;
+		font_large = !strcasecmp(v, "Large");
+	}
+}
+
+static void fontsize_toggle(void)
+{
+	FILE *f;
+	font_large = !font_large;
+	if ((f = fopen(FONT_FILE, "w"))) { fprintf(f, "%s\n", font_large ? "Large" : "Normal"); fclose(f); }
 }
 
 /* ------------------------------------------------------- shared widgets */
@@ -2104,6 +2126,7 @@ static void build(void)
 			add_item("Screen timeout", buf, 7);
 		} else if (ctx == 1) {                       /* Customisation */
 			add_item("Color scheme", THEMES[theme].name, 0);
+			add_item("Font size", font_large ? "Large" : "Normal", 1);
 		}
 		break;
 	case S_TZ: {
@@ -2249,8 +2272,9 @@ static void draw_main(float dt, Uint32 now)
 /* ---------------------------------------------------------- list screens */
 
 #define LIST_TOP   28
-#define ROW_H      16
-#define LIST_VIS   11
+#define ROW_H      (font_large ? 24 : 16)
+#define LIST_VIS   (font_large ? 7 : 11)
+#define FSC        (font_large ? 2 : 1)     /* list text scale */
 #define LIST_X     MARGIN
 #define COVER      80                       /* cover art is pre-scaled to fit 80x80 */
 #define PANEL_X    148
@@ -2347,7 +2371,7 @@ static void draw_folder_card(void)
 
 static void draw_list(float dt, Uint32 now)
 {
-	int preview = is_game_list() && nitems;
+	int preview = is_game_list() && nitems && !font_large;   /* Large uses the full width instead of the cover panel */
 	int rw = preview ? 132 : LW - 2 * MARGIN - 4;
 	int pad = 5;
 
@@ -2364,7 +2388,7 @@ static void draw_list(float dt, Uint32 now)
 		int y = LIST_TOP + (int)floorf((i - scroll_pos) * ROW_H + 0.5f);
 		if (y < LIST_TOP - ROW_H || y > LIST_TOP + LIST_VIS * ROW_H) continue;
 		int on = i == sel;
-		int vw = items[i].value[0] ? text_w(items[i].value, 1, 0) + 8 : 0;
+		int vw = items[i].value[0] ? text_w(items[i].value, FSC, 0) + 8 : 0;
 		int avail = rw - 2 * pad - vw;
 		if (on) {
 			pshadow(LIST_X, y, rw, ROW_H - 1, 110);
@@ -2372,23 +2396,23 @@ static void draw_list(float dt, Uint32 now)
 		} else if (i & 1) {
 			rect_a(LIST_X, y, rw, ROW_H - 1, K_REDD, 120);
 		}
-		int ty = y + 4;
+		int ty = y + (ROW_H - PXF_CAP * FSC) / 2;
 		int el = (int)(now - sel_since);
-		if (on && el >= 700 && text_w(items[i].label, 1, 0) > avail) {
+		if (on && el >= 700 && text_w(items[i].label, FSC, 0) > avail) {
 			/* marquee: after a short hold, crawl one logical pixel at a time, then loop */
-			int over = text_w(items[i].label, 1, 0) - avail + 8;
+			int over = text_w(items[i].label, FSC, 0) - avail + 8;
 			int off = ((el - 700) / 45) % (over + 20);
 			SDL_Rect c2 = { LIST_X + pad, y, avail, ROW_H };
 			SDL_RenderSetClipRect(ren, &c2);
-			text(items[i].label, 1, K_WHITE, LIST_X + pad - (off > over ? over : off), ty, T_L, 255);
+			text(items[i].label, FSC, K_WHITE, LIST_X + pad - (off > over ? over : off), ty, T_L, 255);
 			SDL_RenderSetClipRect(ren, &clip);
 		} else {
 			char lab[PL];
-			fit_text(items[i].label, 1, avail, lab, sizeof(lab));
-			text(lab, 1, on ? K_WHITE : K_DIM, LIST_X + pad, ty, T_L, 255);
+			fit_text(items[i].label, FSC, avail, lab, sizeof(lab));
+			text(lab, FSC, on ? K_WHITE : K_DIM, LIST_X + pad, ty, T_L, 255);
 		}
 		if (items[i].value[0])
-			text(items[i].value, 1, on ? K_WHITE : K_DIM, LIST_X + rw - pad, ty, T_R, 255);
+			text(items[i].value, FSC, on ? K_WHITE : K_DIM, LIST_X + rw - pad, ty, T_R, 255);
 	}
 	SDL_RenderSetClipRect(ren, NULL);
 
@@ -2778,7 +2802,7 @@ static void settings_adjust(int dir)
 	FILE *f;
 	int v;
 	if (scr != S_CFGPAGE || ctx > 1 || !nitems) return;
-	if (ctx == 1) { theme_step(dir); build(); return; }
+	if (ctx == 1) { if (items[sel].ref == 1) fontsize_toggle(); else theme_step(dir); build(); return; }
 	switch (items[sel].ref) {
 	case 1: clock_toggle(); break;
 	case 2: battpct_toggle(); break;
@@ -2848,7 +2872,7 @@ static void handle_ok(int *quit)
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
 	case S_CFGPAGE:
 		if (ctx > 1 || !nitems) break;
-		if (ctx == 1) { theme_step(1); build(); }
+		if (ctx == 1) { if (items[sel].ref == 1) fontsize_toggle(); else theme_step(1); build(); }
 		else if (items[sel].ref == 0) enter(S_TZ, 0);
 		else {
 			switch (items[sel].ref) {
@@ -2993,6 +3017,7 @@ static int ui_init(void)
 	SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
 	theme_load();
+	fontsize_load();
 	bake_font();
 	bake_icons();
 	bake_bg();
