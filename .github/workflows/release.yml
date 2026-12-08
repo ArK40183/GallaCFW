@@ -1,0 +1,300 @@
+name: GallaOS - Build and Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      galla_version:
+        description: "GallaOS version, e.g. 0.4 or 0.4-beta1 (required; stamped into the image and used as the release tag)"
+        required: true
+        type: string
+      release_tag:
+        description: "Release tag override. Leave blank to use v<galla_version>."
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark the release as a pre-release"
+        required: true
+        type: boolean
+        default: false
+      kernel_repo:
+        description: "Kernel git repo"
+        required: true
+        type: string
+        default: "https://github.com/beebono/linux-mainline-sprd.git"
+      kernel_ref:
+        description: "Kernel branch/tag/commit"
+        required: true
+        type: string
+        default: "rg-rotate"
+      buildroot_version:
+        description: "Buildroot release"
+        required: true
+        type: string
+        default: "2025.02.12"
+      uboot_url:
+        description: "URL of a DHTB-wrapped RG Rotate U-Boot (written to the card's 'uboot' partition)"
+        required: true
+        type: string
+        default: "https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img"
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: galla-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build GallaOS (Anbernic RG Rotate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      release_stamp: ${{ steps.stamp.outputs.stamp }}
+    env:
+      GALLA_VERSION: ${{ inputs.galla_version }}
+      REQUESTED_RELEASE_TAG: ${{ inputs.release_tag }}
+      BUILDROOT_VERSION: ${{ inputs.buildroot_version || '2025.02.12' }}
+      KERNEL_REPO: ${{ inputs.kernel_repo || 'https://github.com/beebono/linux-mainline-sprd.git' }}
+      KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
+      UBOOT_URL: ${{ inputs.uboot_url || 'https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img' }}
+    steps:
+      - name: Check out GallaOS
+        uses: actions/checkout@v4
+
+      - name: Validate version and determine release tag
+        id: release
+        run: |
+          set -euo pipefail
+          # Fail before the multi-hour build: e.g. 0.4, 1.2.3 or 0.4-beta1
+          if ! printf '%s' "$GALLA_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::galla_version '$GALLA_VERSION' is missing or invalid (expected e.g. 0.4, 1.2.3 or 0.4-beta1)"
+            exit 1
+          fi
+          if [[ -n "$REQUESTED_RELEASE_TAG" ]]; then
+            tag="$REQUESTED_RELEASE_TAG"
+          else
+            tag="v${GALLA_VERSION}"
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Invalid release tag '$tag'"
+            exit 1
+          fi
+          echo "Building GallaOS $GALLA_VERSION as release $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            cpio unzip rsync file wget curl git python3 perl \
+            mtools dosfstools fdisk device-tree-compiler
+
+      - name: Fetch U-Boot for the SD card's uboot partition
+        run: |
+          # Fail fast (before the multi-hour build) if this is unavailable.
+          curl -fL --retry 3 -o uboot.img "$UBOOT_URL"
+          test -s uboot.img
+          [ "$(head -c4 uboot.img)" = "DHTB" ] || echo "::warning::uboot.img has no DHTB header"
+          sha256sum uboot.img
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: br-dl-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('br2-external/configs/*') }}
+          restore-keys: br-dl-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Fetch Buildroot
+        run: |
+          wget -q "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz"
+          tar xf "buildroot-${BUILDROOT_VERSION}.tar.xz"
+          mv "buildroot-${BUILDROOT_VERSION}" buildroot
+          mkdir -p dl
+
+      - name: Configure
+        run: |
+          export BR2_DL_DIR="$PWD/dl"
+          make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" galla_defconfig
+          sed -i '/^BR2_LINUX_KERNEL_CUSTOM_REPO_URL=/d;/^BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=/d' out/.config
+          {
+            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_URL=\"$KERNEL_REPO\""
+            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=\"$KERNEL_REF\""
+          } >> out/.config
+          make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" olddefconfig
+
+      - name: Verify Buildroot honoured every requested option
+        run: |
+          missing=0
+          while IFS= read -r line; do
+            case "$line" in BR2_*=*) ;; *) continue ;; esac
+            case "$line" in BR2_LINUX_KERNEL_CUSTOM_REPO_*) continue ;; esac
+            if ! grep -qxF -- "$line" out/.config; then
+              echo "::error::Buildroot did not accept: $line"
+              sym="${line%%=*}"
+              grep -n -- "$sym" out/.config || true
+              missing=1
+            fi
+          done < br2-external/configs/galla_defconfig
+          exit $missing
+
+      - name: Ensure overlay scripts are executable
+        run: |
+          O=br2-external/board/rg-rotate/overlay
+          chmod 0755 $O/etc/init.d/S[0-9][0-9]galla-* $O/usr/bin/galla-*
+
+      - name: Stamp release
+        id: stamp
+        run: |
+          # Shown in the launcher and logged by the on-device updater: <version>-<date>-<commit>
+          stamp="${GALLA_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          echo "$stamp" | tee br2-external/board/rg-rotate/overlay/etc/galla-release
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          export BR2_DL_DIR="$PWD/dl"
+          make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" -j"$(nproc)"
+
+      - name: Verify exec bits in the initramfs
+        run: |
+          zcat out/images/rootfs.cpio.gz | cpio -itv 2>/dev/null | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-' | tee perms.txt
+          [ -s perms.txt ] || { echo "::error::no galla files found in rootfs"; exit 1; }
+          if grep -v '^-rwx' perms.txt; then
+            echo "::error::some galla scripts are not executable in the rootfs"; exit 1
+          fi
+
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage" release-assets
+
+          # Full SD card image
+          UBOOT_IMG="$PWD/uboot.img" bash scripts/make-sdcard.sh out/images "$stage/galla-sdcard.img"
+          gzip -9 "$stage/galla-sdcard.img"
+          cp "$stage/galla-sdcard.img.gz" "release-assets/GallaOS-rg-rotate-${RELEASE_TAG}.img.gz"
+
+          # OTA update: drop on the card as ROMS:/update/update.tar, then reboot
+          bash scripts/make-update.sh out/images "$stage/update.tar" "$(cat br2-external/board/rg-rotate/overlay/etc/galla-release)"
+          cp "$stage/update.tar" release-assets/update.tar
+
+          # Raw boot files for people who assemble their own cards
+          test -s out/images/rootfs.cpio.gz
+          cp out/images/Image release-assets/Image
+          cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" release-assets/ums512-rg-rotate.dtb
+          cp out/images/rootfs.cpio.gz release-assets/rootfs.cpio.gz
+
+          (cd release-assets && sha256sum -- * > SHA256SUMS)
+          ls -lh release-assets
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: galla-release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-24.04
+    needs: build
+    if: needs.build.result == 'success'
+    permissions:
+      contents: write
+    env:
+      GALLA_VERSION: ${{ inputs.galla_version }}
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
+      RELEASE_STAMP: ${{ needs.build.outputs.release_stamp }}
+      BUILDROOT_VERSION: ${{ inputs.buildroot_version || '2025.02.12' }}
+      KERNEL_REPO: ${{ inputs.kernel_repo || 'https://github.com/beebono/linux-mainline-sprd.git' }}
+      KERNEL_REF: ${{ inputs.kernel_ref || 'rg-rotate' }}
+      UBOOT_URL: ${{ inputs.uboot_url || 'https://github.com/thwonp/base618/releases/download/v0.1/uboot_dhtb.img' }}
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: galla-release-assets
+          path: release-assets
+
+      - name: Prepare release notes
+        run: |
+          set -euo pipefail
+          test -s "release-assets/GallaOS-rg-rotate-${RELEASE_TAG}.img.gz"
+          test -s release-assets/update.tar
+          test -s release-assets/SHA256SUMS
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          cat > RELEASE_NOTES.md <<EOF
+          # GallaOS ${GALLA_VERSION}
+
+          GallaOS is a minimal, fast-booting Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618). The whole OS runs from RAM, with a pixel-art launcher and RetroArch cores for Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD and WonderSwan / Color.
+
+          ## Downloads
+
+          | Device | Download | Use it for |
+          |---|---|---|
+          | Anbernic RG Rotate | [GallaOS-rg-rotate-${RELEASE_TAG}.img.gz](${base}/GallaOS-rg-rotate-${RELEASE_TAG}.img.gz) | Fresh install: full SD card image |
+          | Anbernic RG Rotate | [update.tar](${base}/update.tar) | Update an existing GallaOS card without reflashing |
+
+          Also attached: \`Image\`, \`ums512-rg-rotate.dtb\` and \`rootfs.cpio.gz\` (raw boot files), plus [SHA256SUMS](${base}/SHA256SUMS) for integrity checks.
+
+          ## Fresh install
+
+          1. Download \`GallaOS-rg-rotate-${RELEASE_TAG}.img.gz\`.
+          2. Decompress it to get \`galla-sdcard.img\`.
+          3. Write the image to a microSD card with an image-writing application (or \`dd\`).
+          4. Insert the card into the RG Rotate and boot. The first boot creates the \`ROMS\` partition in the free space on the card.
+
+          **Important:** Writing an image erases everything on the card. Back up important files first. The device also needs the custom SPL flashed once to the eMMC; see the [README](https://github.com/${GITHUB_REPOSITORY}#readme) for details.
+
+          ## Updating an existing card
+
+          1. Copy \`update.tar\` to \`ROMS:/update/update.tar\` on the card.
+          2. Reboot. The update is checksummed, validated and applied atomically.
+
+          Updates replace only the kernel/OS and DTB. They do not touch the \`uboot\` partition or your ROMS files.
+
+          ## Build information
+
+          - Version stamp: ${RELEASE_STAMP}
+          - Source commit: ${GITHUB_SHA}
+          - Kernel: ${KERNEL_REPO} (\`${KERNEL_REF}\`)
+          - Buildroot: ${BUILDROOT_VERSION}
+          - U-Boot: ${UBOOT_URL}
+
+          ## Changelog
+
+          GitHub-generated release notes are included below.
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: GallaOS ${{ env.GALLA_VERSION }}
+          target_commitish: ${{ github.sha }}
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ inputs.prerelease }}
+          make_latest: ${{ !inputs.prerelease }}
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*
