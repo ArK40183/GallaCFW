@@ -1,0 +1,11 @@
+#!/bin/sh
+# In-game side menu (tap Menu during a game). Starts after the pad bridge (S31); it waits for the pad by itself.
+# Log: /run/galla/gamemenu.log
+case "$1" in
+  start)
+	mkdir -p /run/galla
+	/usr/bin/galla-gamemenu >/run/galla/gamemenu.log 2>&1 &
+	;;
+  stop) killall galla-gamemenu 2>/dev/null ;;
+esac
+exit 0
