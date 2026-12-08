@@ -24,12 +24,20 @@ DB_AWK='BEGIN {
 }'
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null && NICE="nice -n -5"
 
-# Game-time performance: pin the CPU (and GPU devfreq, if the kernel has one) to its top clock while a game runs,
-# remembering the old governors so the launcher goes back to normal power use afterwards. Every write is guarded:
-# a kernel without cpufreq/devfreq simply has nothing to change.
+# Game-time performance: pin the CPU to its top clock while a game runs, remembering the old governors so the
+# launcher goes back to normal power use afterwards. Every write is guarded: a kernel without cpufreq simply has
+# nothing to change. The GPU devfreq governor is NOT touched here: forcing an untested Mali to its top OPP can
+# wedge it (grey screen), so gpu_perf_on runs only after the GPU path has shown it can render (see the ladder).
 perf_on() {
 	: >/run/galla/gov.saved
-	for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor /sys/class/devfreq/*/governor; do
+	for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+		[ -w "$g" ] || continue
+		echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
+		echo performance >"$g" 2>/dev/null
+	done
+}
+gpu_perf_on() {
+	for g in /sys/class/devfreq/*/governor; do
 		[ -w "$g" ] || continue
 		echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
 		echo performance >"$g" 2>/dev/null
@@ -68,6 +76,23 @@ dump_dmesg() {
 	{ echo "== dmesg $1 ($(date '+%F %T' 2>/dev/null)), up $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"; dmesg 2>&1 | tail -n 3000; } >"/mnt/ROMS/galla/dmesg-$1.log" 2>/dev/null
 }
 dump_dmesg boot
+
+# Stop a RetroArch that is hung (e.g. waiting on a wedged GPU) without ever blocking the session on it.
+stop_ra() {
+	kill "$1" 2>/dev/null
+	j=0
+	while kill -0 "$1" 2>/dev/null && [ $j -lt 16 ]; do
+		sleep 0.25; j=$((j + 1))
+		[ $j -eq 8 ] && kill -9 "$1" 2>/dev/null
+	done
+	kill -0 "$1" 2>/dev/null || wait "$1" 2>/dev/null
+}
+
+# GPU fault lines the kernel logged after line $1 of dmesg (a GPU that probes but cannot run jobs).
+gpu_fault() {
+	dmesg 2>/dev/null | tail -n +"$(($1 + 1))" | grep -i -E "panfrost|gpu sched|drm_sched|mali" | grep -i -E "fault|timeout|error|fail|reset|hang" | head -5
+}
+
 
 while :; do
 	rm -f /run/galla/launch
@@ -143,35 +168,73 @@ while :; do
 		for n in kmsro rockchip meson mediatek pl111 sun4i-drm stm komeda kirin imx-drm; do
 			[ -e "/usr/lib/dri/${n}_dri.so" ] && { alt="$n"; break; }
 		done
-		tries="$(cat /run/galla/mesa.pick 2>/dev/null)"
-		[ -z "$tries" ] && tries="default${alt:+ $alt}"
-		[ -n "$MESA_LOADER_DRIVER_OVERRIDE" ] && tries="user"
-		ls /dev/dri/renderD* >/dev/null 2>&1 || tries="${tries%% *}"   # no render node: nothing to try but one launch
+		# Software GL through GBM: kms_swrast when Mesa ships it, otherwise just force software.
+		sw="LIBGL_ALWAYS_SOFTWARE=1"
+		[ -e /usr/lib/dri/kms_swrast_dri.so ] && sw="$sw MESA_LOADER_DRIVER_OVERRIDE=kms_swrast"
+		# ROMS:/galla/gl-mode containing "software" skips the GPU and always renders in software (slow but safe).
+		mode=""; [ -f /mnt/ROMS/galla/gl-mode ] && read -r mode < /mnt/ROMS/galla/gl-mode
+		pick="$(cat /run/galla/mesa.pick 2>/dev/null)"
+		if [ -n "$MESA_LOADER_DRIVER_OVERRIDE" ] || [ -n "$LIBGL_ALWAYS_SOFTWARE" ]; then
+			tries="user"                                              # an override from env.sh always wins
+		elif [ "$mode" = software ] || [ "$pick" = software ]; then
+			tries="software"
+		elif [ -n "$pick" ]; then
+			tries="$pick software"                                   # last known-good GPU path, software as the net
+		else
+			tries="default"
+			ls /dev/dri/renderD* >/dev/null 2>&1 && [ -n "$alt" ] && tries="$tries $alt"
+			tries="$tries software"                                  # always end on software: a slow game beats a grey screen
+		fi
 		: >/run/galla/ladder.log
+		last="${tries##* }"
 		for t in $tries; do
-			case "$t" in default|user) ov="GALLA_NOOP=1" ;; *) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;; esac
-			env "$ov" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
+			case "$t" in
+				default|user) ov="GALLA_NOOP=1" ;;
+				software) ov="$sw" ;;
+				*) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;;
+			esac
+			dbase="$(dmesg 2>/dev/null | wc -l)"
+			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
 				$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
-			verdict=ok; i=0
-			while kill -0 "$ra" 2>/dev/null && [ $i -lt 40 ]; do        # up to ~10 s for video to come up
+			verdict=hung; i=0; limit=60                                  # ~15 s for video to come up ...
+			[ "$t" = "$last" ] && limit=160                              # ... but ~40 s for the last choice (software GL starts slowly)
+			while kill -0 "$ra" 2>/dev/null && [ $i -lt $limit ]; do
 				sleep 0.25; i=$((i + 1))
 				if grep -q -i "Renderer:" /run/galla/retroarch.log 2>/dev/null; then
+					verdict=ok
 					grep -i "Renderer:" /run/galla/retroarch.log | grep -q -i -E "softpipe|llvmpipe|swrast|software" && verdict=software
 					break
 				fi
 			done
 			kill -0 "$ra" 2>/dev/null || verdict=exited
+			# A GPU that probes but cannot run jobs (no clock, no power, no IRQ) reports a renderer and then never presents a
+			# frame: the screen stays grey. Give it a few seconds to fault before trusting it.
+			if [ "$verdict" = ok ] && [ "$t" != software ] && [ "$t" != user ]; then
+				sleep 4
+				faults="$(gpu_fault "$dbase")"
+				if [ -n "$faults" ]; then verdict=gpufault; echo "$faults" >>/run/galla/ladder.log
+				elif ! kill -0 "$ra" 2>/dev/null; then verdict=exited; fi
+			fi
 			echo "try=$t verdict=$verdict ($i x 0.25s)" >>/run/galla/ladder.log
-			if [ "$verdict" = software ] && [ "$t" != "${tries##* }" ]; then
-				kill "$ra" 2>/dev/null; wait "$ra" 2>/dev/null
-				continue                                                   # restart with the next choice
+			if [ "$verdict" != ok ] && [ "$verdict" != software ] || { [ "$verdict" = software ] && [ "$t" != software ] && [ "$t" != user ]; }; then
+				# this choice failed (never started video, hung, GPU fault) or only gave software GL: try the next one
+				if [ "$t" != "$last" ]; then
+					{ echo "-- $t: last lines of retroarch.log"; tail -n 8 /run/galla/retroarch.log; } >>/run/galla/ladder.log 2>/dev/null
+					if [ "$verdict" = exited ]; then wait "$ra" 2>/dev/null; else stop_ra "$ra"; fi
+					continue
+				fi
+				# last choice: nothing left to fall back to. If it never started, go back to the launcher instead of hanging.
+				if [ "$verdict" = hung ]; then
+					echo "$t: no video after ~40 s, giving up" >>/run/galla/ladder.log
+					{ echo "-- $t: last lines of retroarch.log"; tail -n 8 /run/galla/retroarch.log; } >>/run/galla/ladder.log 2>/dev/null
+					stop_ra "$ra"
+					break
+				fi
 			fi
-			if [ "$verdict" = exited ] && [ "$t" != "${tries##* }" ]; then
-				wait "$ra" 2>/dev/null
-				continue                                                   # this choice could not even start video
-			fi
-			[ "$verdict" = ok ] && echo "$t" >/run/galla/mesa.pick     # a choice that gave a real GPU: keep it for next time
+			# a choice that rendered: remember it for next time, and only now push the GPU clocks up
+			if [ "$verdict" = ok ]; then echo "$t" >/run/galla/mesa.pick; [ "$t" != user ] && gpu_perf_on
+			elif [ "$verdict" = software ]; then echo software >/run/galla/mesa.pick; fi
 			wait "$ra" 2>/dev/null
 			break
 		done
