@@ -997,6 +997,7 @@ static const struct { const char *name; int hue; float sat; } THEMES[] = {
 };
 #define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
 static int theme;
+static int logo_custom;                 /* Settings > Customisation > Boot logo: 0 Default, 1 Custom image */
 static int dense;                       /* Settings > Customisation > List density: 0 Comfortable, 1 Compact */
 static int font_large;                  /* Settings > Customisation > Font size: 0 Normal, 1 Large */
 
@@ -1370,11 +1371,95 @@ static void density_toggle(void)
 	if ((f = fopen(DENSITY_FILE, "w"))) { fprintf(f, "%s\n", dense ? "Compact" : "Comfortable"); fclose(f); }
 }
 
-/* one Customisation row: 0 color scheme, 1 font size, 2 list density */
+/* ------------------------------------------------------- boot logo */
+
+/* The boot code (galla-display) draws its built-in logo before the SD card is mounted. With "Custom" chosen it
+ * swaps in ROMS:/galla/bootlogo.ppm as soon as the card is up (see S30galla-roms). That file is a binary PPM
+ * made here from a bootlogo.png / .jpg / .bmp the user drops in the same folder. */
+#define LOGO_MODE_FILE GALLA_DIR "/logo"
+#define LOGO_PPM       GALLA_DIR "/bootlogo.ppm"
+#define LOGO_PANEL     720                 /* the Rotate's screen; the boot code only scales up by whole numbers */
+
+static void logo_load(void)
+{
+	char v[16];
+	logo_custom = 0;
+	if (!read_file(LOGO_MODE_FILE, v, sizeof(v))) {
+		v[strcspn(v, "\r\n")] = 0;
+		logo_custom = !strcasecmp(v, "Custom");
+	}
+}
+
+/* path and mtime of the user's source image, if one is there */
+static int logo_source(char *out, size_t n, time_t *mt)
+{
+	static const char *const ext[] = { "png", "jpg", "jpeg", "bmp" };
+	struct stat st;
+	for (int i = 0; i < 4; i++) {
+		snprintf(out, n, GALLA_DIR "/bootlogo.%s", ext[i]);
+		if (!stat(out, &st)) { *mt = st.st_mtime; return 1; }
+	}
+	return 0;
+}
+
+/* image -> binary PPM (P6), shrunk to fit the panel, transparency flattened onto black */
+static int logo_convert(const char *src)
+{
+	SDL_Surface *raw = IMG_Load(src), *img, *small;
+	FILE *f;
+	if (!raw) return -1;
+	img = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
+	SDL_FreeSurface(raw);
+	if (!img) return -1;
+	if (img->w > LOGO_PANEL || img->h > LOGO_PANEL) {
+		float c = fminf(LOGO_PANEL / (float)img->w, LOGO_PANEL / (float)img->h);
+		small = SDL_CreateRGBSurfaceWithFormat(0, clampi((int)(img->w * c), 1, LOGO_PANEL),
+		                                       clampi((int)(img->h * c), 1, LOGO_PANEL), 32, SDL_PIXELFORMAT_RGBA32);
+		if (!small) { SDL_FreeSurface(img); return -1; }
+		SDL_SoftStretchLinear(img, NULL, small, NULL);
+		SDL_FreeSurface(img);
+		img = small;
+	}
+	if (!(f = fopen(LOGO_PPM ".tmp", "wb"))) { SDL_FreeSurface(img); return -1; }
+	fprintf(f, "P6\n%d %d\n255\n", img->w, img->h);
+	for (int y = 0; y < img->h; y++) {
+		const Uint8 *row = (const Uint8 *)img->pixels + (size_t)y * img->pitch;
+		for (int x = 0; x < img->w; x++) {
+			Uint8 rgb[3];
+			for (int k = 0; k < 3; k++) rgb[k] = (Uint8)(row[x * 4 + k] * row[x * 4 + 3] / 255);
+			fwrite(rgb, 1, 3, f);
+		}
+	}
+	SDL_FreeSurface(img);
+	if (fclose(f)) { unlink(LOGO_PPM ".tmp"); return -1; }
+	return rename(LOGO_PPM ".tmp", LOGO_PPM);
+}
+
+/* (re)build the PPM when a source image is newer than it, so dropping in a new picture just works */
+static void logo_sync(void)
+{
+	char src[PATH_MAX];
+	time_t mt;
+	struct stat ps;
+	if (!logo_custom || !logo_source(src, sizeof(src), &mt)) return;
+	if (!stat(LOGO_PPM, &ps) && ps.st_mtime >= mt) return;
+	logo_convert(src);
+}
+
+static void logo_toggle(void)
+{
+	FILE *f;
+	logo_custom = !logo_custom;
+	if ((f = fopen(LOGO_MODE_FILE, "w"))) { fprintf(f, "%s\n", logo_custom ? "Custom" : "Default"); fclose(f); }
+	logo_sync();
+}
+
+/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo */
 static void custom_step(int which, int dir)
 {
 	if (which == 1) fontsize_toggle();
 	else if (which == 2) density_toggle();
+	else if (which == 3) logo_toggle();
 	else theme_step(dir);
 }
 
@@ -2158,6 +2243,7 @@ static void build(void)
 			add_item("Color scheme", THEMES[theme].name, 0);
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
+			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
 		}
 		break;
 	case S_TZ: {
@@ -3021,6 +3107,7 @@ static int ui_init(void)
 		fmt = SDL_PIXELFORMAT_ARGB8888;
 	}
 	IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
+	logo_sync();
 
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");       /* nearest-neighbour: hard pixels */
 
@@ -3051,6 +3138,7 @@ static int ui_init(void)
 	theme_load();
 	fontsize_load();
 	density_load();
+	logo_load();
 	bake_font();
 	bake_icons();
 	bake_bg();
