@@ -120,6 +120,18 @@ jobs:
           key: br-dl-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('br2-external/configs/*') }}
           restore-keys: br-dl-${{ env.BUILDROOT_VERSION }}-
 
+      # Compiler cache (ccache, wired into Buildroot below). The key is unique per run so every run saves its
+      # result, and restore-keys picks up the newest earlier cache: unchanged sources (kernel, Mesa, RetroArch,
+      # cores...) are then served from cache and only what changed is recompiled.
+      - name: Restore compiler cache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: br-ccache-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            br-ccache-${{ env.BUILDROOT_VERSION }}-
+
       - name: Fetch Buildroot
         run: |
           wget -q "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz"
@@ -135,6 +147,9 @@ jobs:
           {
             echo "BR2_LINUX_KERNEL_CUSTOM_REPO_URL=\"$KERNEL_REPO\""
             echo "BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=\"$KERNEL_REF\""
+            echo "BR2_CCACHE=y"
+            echo "BR2_CCACHE_DIR=\"$PWD/.ccache\""
+            echo "BR2_CCACHE_INITIAL_SETUP=\"--max-size=4G\""
           } >> out/.config
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" olddefconfig
 
@@ -167,9 +182,24 @@ jobs:
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
 
       - name: Build
+        id: build
         run: |
           export BR2_DL_DIR="$PWD/dl"
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" -j"$(nproc)"
+
+      - name: Compiler cache stats
+        if: always() && steps.build.conclusion != 'skipped'
+        run: |
+          CCACHE_DIR="$PWD/.ccache" out/host/bin/ccache -s || true
+          du -sh .ccache || true
+
+      # Saved even when the build fails part-way, so a retry resumes from cache instead of from scratch.
+      - name: Save compiler cache
+        if: always() && steps.build.conclusion != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: br-ccache-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}
 
       - name: Verify exec bits in the initramfs
         run: |
