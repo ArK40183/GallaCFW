@@ -1514,6 +1514,26 @@ static void hide_empty_toggle(void)
 	if ((f = fopen(HIDEEMPTY_FILE, "w"))) { fprintf(f, "%d\n", hide_empty); fclose(f); }
 }
 
+/* RetroArch's FPS counter in games; saved as "1"/"0" in ROMS:/galla/showfps, off by default (galla-session reads it) */
+#define SHOWFPS_FILE GALLA_DIR "/showfps"
+static int show_fps = -1;                             /* -1 = not loaded yet */
+
+static int show_fps_on(void)
+{
+	if (show_fps < 0) {
+		char v[16];
+		show_fps = !read_file(SHOWFPS_FILE, v, sizeof(v)) && v[0] == '1';
+	}
+	return show_fps;
+}
+
+static void show_fps_toggle(void)
+{
+	FILE *f;
+	show_fps = !show_fps_on();
+	if ((f = fopen(SHOWFPS_FILE, "w"))) { fprintf(f, "%d\n", show_fps); fclose(f); }
+}
+
 /* game list order: 0 = A-Z, 1 = most played, 2 = recently played, 3 = favourites first (then A-Z);
  * saved in ROMS:/galla/sortmode */
 #define SORT_FILE GALLA_DIR "/sortmode"
@@ -2252,6 +2272,7 @@ static void build(void)
 			add_item("Volume", volume_get() ? buf : "Muted", 6);
 			timeout_label(buf, sizeof(buf));
 			add_item("Screen timeout", buf, 7);
+			add_item("Show FPS", show_fps_on() ? "On" : "Off", 8);
 		} else if (ctx == 1) {                       /* Customisation */
 			add_item("Color scheme", THEMES[theme].name, 0);
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
@@ -2939,6 +2960,7 @@ static void settings_adjust(int dir)
 	case 1: clock_toggle(); break;
 	case 2: battpct_toggle(); break;
 	case 3: hide_empty_toggle(); break;
+	case 8: show_fps_toggle(); break;
 	case 4:
 		for (int i = 0; i < (dir > 0 ? 1 : SORT_COUNT - 1); i++) sort_cycle();
 		break;
@@ -3015,6 +3037,7 @@ static void handle_ok(int *quit)
 			case 5: bl_cycle(); break;
 			case 6: volume_cycle(); break;
 			case 7: timeout_cycle(); break;
+			case 8: show_fps_toggle(); break;
 			}
 			build();                                         /* refresh the shown value */
 		}
