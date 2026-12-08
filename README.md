@@ -1,6 +1,6 @@
 # GallaOS (GallaCFW)
 
-Minimal Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618).
+Minimal Buildroot-based Linux emulation distribution for the Anbernic RG Rotate (Unisoc UMS512/T618).
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd) (branch `rg-rotate`,
 `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by [`beebono/rg-rotate-linux`](https://github.com/beebono/rg-rotate-linux).
