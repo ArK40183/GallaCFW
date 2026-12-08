@@ -13,7 +13,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **12 systems out of the box:** Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
-- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout. Left/Right nudge a value by one, A cycles or toggles it.
+- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
 - **Safe updates without reflashing:** drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
 - **Hackable from a PC:** boot logo, `retroarch-user.cfg`, `env.sh`, launcher scripts in `galla/apps`, and a `retroarch-last.log` that explains slow games.
 
