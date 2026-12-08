@@ -20,7 +20,10 @@ BPL="${GALLA_BITS_PER_LONG:-64}"
 MAPF="${GALLA_INPUT_MAP:-/mnt/ROMS/galla/inputmap}"
 mc() {
 	c=""; [ -r "$MAPF" ] && c="$(sed -n "s/^$1=//p" "$MAPF" 2>/dev/null | head -n1)"
-	case "$c" in ''|*[!0-9]*) echo "$2" ;; *) echo "$c" ;; esac
+	case "$c" in ''|*[!0-9]*) echo "$2"; return ;; esac
+	# Linux KEY_MAX is 767. 764-767 are the launcher's synthetic hat
+	# directions and are intentionally handled below as ABS_HAT axes.
+	[ "$c" -ge 1 ] && [ "$c" -le 767 ] 2>/dev/null && echo "$c" || echo "$2"
 }
 m_up=$(mc up 544);   m_down=$(mc down 545); m_left=$(mc left 546); m_right=$(mc right 547)
 m_a=$(mc a 305);     m_b=$(mc b 304);       m_x=$(mc x 307);       m_y=$(mc y 308)
