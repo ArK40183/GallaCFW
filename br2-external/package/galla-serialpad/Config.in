@@ -6,3 +6,6 @@ config BR2_PACKAGE_GALLA_SERIALPAD
 	  serial port and re-creates the pad through /dev/uinput with the 17
 	  keys RG OS exposes, so galla-ui and RetroArch (joydev) see it as a
 	  normal gamepad.
+	  Also builds galla-volkeys (side volume buttons) and galla-gamemenu
+	  (the in-game side menu: tap Menu to pause, then Resume / Restart /
+	  Quit).
