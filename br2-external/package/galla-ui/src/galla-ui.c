@@ -77,7 +77,7 @@ typedef struct {
 
 static int read_file(const char *path, char *buf, size_t n);
 static System systems[MAXSYS];
-static int nsys;
+static int nsys, unk_sys = -1;
 
 static const char *SYS_NAME_ALL = "All Games";
 
@@ -130,6 +130,16 @@ static void load_cores(void)
 	nsys = 0;
 	if (!read_file(CORES_CONF, buf, sizeof(buf))) parse_cores(buf);
 	if (!nsys) parse_cores(DEFAULT_CORES);
+	/* files nobody could place (a .zip in the roms root, say) land here until a system or core is set on them */
+	unk_sys = -1;
+	if (nsys < MAXSYS) {
+		System *y = &systems[nsys];
+		memset(y, 0, sizeof(*y));
+		snprintf(y->dir, sizeof(y->dir), "unknown");
+		snprintf(y->name, sizeof(y->name), "Unknown");
+		snprintf(y->tag, sizeof(y->tag), "?");
+		unk_sys = nsys++;
+	}
 }
 
 static int sys_index(const char *dir)
@@ -238,6 +248,7 @@ typedef struct {
 	char path[PATH_MAX];
 	char title[160];
 	char stem[160];
+	char core[64];            /* core override (empty = the system's own core) */
 	int sys;
 } Game;
 
@@ -300,36 +311,204 @@ static int cmp_games(const void *a, const void *b)
 	return strcasecmp(((const Game *)a)->title, ((const Game *)b)->title);
 }
 
+/* ------------------------------------------------- per-item overrides
+ * Anything under roms/ can be a game or a folder; the user's choices for one are kept by full path in
+ * ROMS:/galla/overrides, one tab-separated line per path:  path <TAB> name <TAB> system dir <TAB> core .so
+ * An empty field means "automatic". A system or core set on a folder applies to everything below it
+ * unless a deeper folder or the game itself says otherwise. */
+#define OVR_FILE GALLA_DIR "/overrides"
+#define ROMS_TOP ROMS_ROOT "/roms"
+
+typedef struct { char path[PATH_MAX]; char name[160]; char sys[32]; char core[64]; } Ovr;
+static Ovr *ovr;
+static int novr, capovr;
+
+static Ovr *ovr_get(const char *path, int create)
+{
+	for (int i = 0; i < novr; i++)
+		if (!strcmp(ovr[i].path, path)) return &ovr[i];
+	if (!create) return NULL;
+	if (novr == capovr) {
+		int ncap = capovr ? capovr * 2 : 32;
+		Ovr *n = realloc(ovr, ncap * sizeof(Ovr));
+		if (!n) return NULL;
+		ovr = n; capovr = ncap;
+	}
+	Ovr *o = &ovr[novr++];
+	memset(o, 0, sizeof(*o));
+	snprintf(o->path, sizeof(o->path), "%s", path);
+	return o;
+}
+
+static void ovr_load(void)
+{
+	FILE *f = fopen(OVR_FILE, "r");
+	char line[PATH_MAX + 320];
+	free(ovr); ovr = NULL; novr = capovr = 0;
+	if (!f) return;
+	while (fgets(line, sizeof(line), f)) {
+		char *fld[4] = { line, NULL, NULL, NULL };
+		int n = 1;
+		line[strcspn(line, "\r\n")] = 0;
+		for (char *p = line; *p && n < 4; p++)
+			if (*p == '\t') { *p = 0; fld[n++] = p + 1; }
+		if (n < 4 || !line[0]) continue;
+		Ovr *o = ovr_get(fld[0], 1);
+		if (!o) break;
+		snprintf(o->name, sizeof(o->name), "%s", fld[1]);
+		snprintf(o->sys, sizeof(o->sys), "%s", fld[2]);
+		snprintf(o->core, sizeof(o->core), "%s", fld[3]);
+	}
+	fclose(f);
+}
+
+static void ovr_save(void)
+{
+	FILE *f = fopen(OVR_FILE, "w");
+	if (!f) return;
+	for (int i = 0; i < novr; i++)
+		if (ovr[i].name[0] || ovr[i].sys[0] || ovr[i].core[0])
+			fprintf(f, "%s\t%s\t%s\t%s\n", ovr[i].path, ovr[i].name, ovr[i].sys, ovr[i].core);
+	fclose(f);
+}
+
+/* the item's own override, else the nearest parent folder's (up to, not including, roms/) */
+static const char *ovr_inherit(const char *path, int field)
+{
+	char buf[PATH_MAX];
+	snprintf(buf, sizeof(buf), "%s", path);
+	for (;;) {
+		Ovr *o = ovr_get(buf, 0);
+		if (o) {
+			const char *v = field == 1 ? o->sys : o->core;
+			if (*v) return v;
+			if (field == 2 && o->sys[0]) return NULL;   /* a closer system choice resets the core: a parent's core fits the old system */
+		}
+		char *sl = strrchr(buf, '/');
+		if (!sl || (size_t)(sl - buf) <= strlen(ROMS_TOP)) return NULL;
+		*sl = 0;
+	}
+}
+
+/* no override: a folder called after a system (gba, GBA, ...) wins, then the file extension */
+static int detect_sys(const char *path)
+{
+	const char *rel = path + strlen(ROMS_TOP), *base = strrchr(path, '/'), *dot = strrchr(path, '.');
+	int found = -1;
+	char comp[64];
+	for (const char *p = rel; *p; ) {
+		while (*p == '/') p++;
+		const char *e = strchr(p, '/');
+		if (!e) break;                                  /* the last component is the file itself */
+		size_t l = (size_t)(e - p);
+		if (l && l < sizeof(comp)) {
+			memcpy(comp, p, l); comp[l] = 0;
+			for (int y = 0; y < nsys; y++)
+				if (y != unk_sys && (!strcasecmp(comp, systems[y].dir) || !strcasecmp(comp, systems[y].tag))) found = y;
+		}
+		p = e + 1;
+	}
+	if (found >= 0) return found;
+	if (dot && base && dot > base && strcasecmp(dot, ".zip"))   /* .zip fits every system, so it proves nothing */
+		for (int y = 0; y < nsys; y++)
+			if (y != unk_sys && has_rom_ext(&systems[y], base)) return y;
+	return unk_sys >= 0 ? unk_sys : 0;
+}
+
+static int resolve_sys(const char *path)
+{
+	const char *o = ovr_inherit(path, 1);
+	int y = o ? sys_index(o) : -1;
+	return y >= 0 ? y : detect_sys(path);
+}
+
+static int any_rom_ext(const char *name)
+{
+	for (int y = 0; y < nsys; y++)
+		if (y != unk_sys && has_rom_ext(&systems[y], name)) return 1;
+	return 0;
+}
+
+/* distinct cores named in cores.conf, for the Core choice in the options menu */
+static int core_list(const char **out, int max)
+{
+	int n = 0;
+	for (int y = 0; y < nsys; y++) {
+		int dup = 0;
+		if (!systems[y].core[0]) continue;
+		for (int i = 0; i < n; i++) if (!strcmp(out[i], systems[y].core)) dup = 1;
+		if (!dup && n < max) out[n++] = systems[y].core;
+	}
+	return n;
+}
+
+static void add_game(const char *path, const char *name)
+{
+	if (ngames == capgames) {
+		int ncap = capgames ? capgames * 2 : 64;
+		Game *ng = realloc(games, ncap * sizeof(Game));
+		if (!ng) return;                               /* out of memory: keep what we have */
+		games = ng; capgames = ncap;
+	}
+	Game *g = &games[ngames++];
+	Ovr *o = ovr_get(path, 0);
+	const char *oc = ovr_inherit(path, 2);
+	memset(g, 0, sizeof(*g));
+	snprintf(g->path, sizeof(g->path), "%s", path);
+	snprintf(g->stem, sizeof(g->stem), "%s", name);
+	char *dot = strrchr(g->stem, '.');
+	if (dot) *dot = 0;
+	if (o && o->name[0]) snprintf(g->title, sizeof(g->title), "%s", o->name);
+	else clean_title(g->stem, g->title, sizeof(g->title));
+	if (oc) snprintf(g->core, sizeof(g->core), "%s", oc);
+	g->sys = resolve_sys(path);
+}
+
+/* every folder below roms/ is searched, however deep */
+static void scan_dir(const char *dir, int depth)
+{
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	int cue = 0;
+	if (!d) return;
+	while ((e = readdir(d))) {                         /* a folder with a .cue: its .bin files are tracks, not games */
+		const char *dot = strrchr(e->d_name, '.');
+		if (dot && !strcasecmp(dot, ".cue")) cue = 1;
+	}
+	rewinddir(d);
+	while ((e = readdir(d))) {
+		char path[PATH_MAX];
+		struct stat st;
+		int isdir, isreg;
+		if (e->d_name[0] == '.') continue;
+		if (snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) >= (int)sizeof(path)) continue;
+		if (e->d_type == DT_DIR) { isdir = 1; isreg = 0; }
+		else if (e->d_type == DT_REG) { isdir = 0; isreg = 1; }
+		else {
+			if (stat(path, &st)) continue;
+			isdir = S_ISDIR(st.st_mode); isreg = S_ISREG(st.st_mode);
+		}
+		if (isdir) { if (depth < 12) scan_dir(path, depth + 1); continue; }
+		if (!isreg) continue;
+		Ovr *o = ovr_get(path, 0);
+		int forced = o && o->sys[0];                   /* a file the user assigned a system to is a game whatever its extension */
+		if (!forced) {
+			const char *dot = strrchr(e->d_name, '.');
+			if (!any_rom_ext(e->d_name)) continue;
+			if (cue && dot && !strcasecmp(dot, ".bin")) continue;
+		}
+		add_game(path, e->d_name);
+	}
+	closedir(d);
+}
+
 static void scan_roms(void)
 {
 	free(games);
 	games = NULL; ngames = capgames = 0;
 	if (!nsys) load_cores();
-	for (int s = 0; s < nsys; s++) {
-		char dir[PATH_MAX];
-		snprintf(dir, sizeof(dir), ROMS_ROOT "/roms/%s", systems[s].dir);
-		DIR *d = opendir(dir);
-		struct dirent *e;
-		if (!d) continue;
-		while ((e = readdir(d))) {
-			if (e->d_name[0] == '.' || !has_rom_ext(&systems[s], e->d_name)) continue;
-			if (ngames == capgames) {
-				int ncap = capgames ? capgames * 2 : 64;
-				Game *ng = realloc(games, ncap * sizeof(Game));
-				if (!ng) break;                    /* out of memory: keep what we have */
-				games = ng; capgames = ncap;
-			}
-			Game *g = &games[ngames++];
-			memset(g, 0, sizeof(*g));
-			snprintf(g->path, sizeof(g->path), "%s/%s", dir, e->d_name);
-			snprintf(g->stem, sizeof(g->stem), "%s", e->d_name);
-			char *dot = strrchr(g->stem, '.');
-			if (dot) *dot = 0;
-			clean_title(g->stem, g->title, sizeof(g->title));
-			g->sys = s;
-		}
-		closedir(d);
-	}
+	ovr_load();
+	scan_dir(ROMS_TOP, 0);
 	if (ngames) qsort(games, ngames, sizeof(Game), cmp_games);
 }
 
@@ -1519,12 +1698,18 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_SYSTEMS, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ
+	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
 static Item *items;
 static int nitems, capitems;
+
+/* folder browser (Explore Content > Browse Folders) */
+#define REF_BROWSE 97
+static char bdir[PATH_MAX] = ROMS_TOP;                 /* folder being shown */
+static char (*bnames)[256];                            /* folder names of the current listing (item ref = -1 - index) */
+static int nbnames, capbn, bsel[16], bdepth;
 
 static char apps[MAXL][PL];
 static int napps;
@@ -1600,6 +1785,10 @@ static const char *screen_title(void)
 	case S_CONFIG:   return "Configuration";
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
 	case S_TZ:       return "Timezone";
+	case S_BROWSE: {
+		const char *sl = bdepth ? strrchr(bdir, '/') : NULL;
+		return sl ? sl + 1 : "Browse Folders";
+	}
 	}
 	return NULL;
 }
@@ -1608,6 +1797,7 @@ static const char *screen_empty(void)
 {
 	switch (scr) {
 	case S_GAMES:    return "No games here yet";
+	case S_BROWSE:   return "Nothing in this folder";
 	case S_FAVS:     return "No favourites yet - press X on a game";
 	case S_HIST:     return "Nothing played yet";
 	case S_APPS:     return "No applications installed";
@@ -1704,9 +1894,10 @@ static void build(void)
 		int cnt[MAXSYS] = { 0 };
 		for (int i = 0; i < ngames; i++) cnt[games[i].sys]++;
 		snprintf(buf, sizeof(buf), "%d", ngames);
+		add_item("Browse Folders", "", REF_BROWSE);
 		add_item(SYS_NAME_ALL, buf, SYS_ALL);
 		for (int s = 0; s < nsys; s++) {
-			if (!cnt[s] && hide_empty_on()) continue;   /* All Games always stays */
+			if (!cnt[s] && (hide_empty_on() || s == unk_sys)) continue;   /* All Games always stays */
 			snprintf(buf, sizeof(buf), "%d", cnt[s]);
 			add_item(systems[s].name, buf, s);
 		}
@@ -1730,6 +1921,41 @@ static void build(void)
 				add_item(games[order[k]].title, is_fav(games[order[k]].path) ? FAV_STAR : "", order[k]);
 		}
 		free(order); free(key);
+		break;
+	}
+	case S_BROWSE: {
+		DIR *d = opendir(bdir);
+		struct dirent *e;
+		size_t bl = strlen(bdir);
+		int start;
+		nbnames = 0;
+		while (d && (e = readdir(d))) {
+			char p[PATH_MAX];
+			struct stat st;
+			if (e->d_name[0] == '.') continue;
+			if (snprintf(p, sizeof(p), "%s/%s", bdir, e->d_name) >= (int)sizeof(p)) continue;
+			if (e->d_type == DT_DIR) { }
+			else if ((e->d_type != DT_UNKNOWN && e->d_type != DT_LNK) || stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+			if (nbnames == capbn) {
+				int ncap = capbn ? capbn * 2 : 32;
+				char (*nb)[256] = realloc(bnames, ncap * sizeof(*bnames));
+				if (!nb) break;
+				bnames = nb; capbn = ncap;
+			}
+			snprintf(bnames[nbnames], sizeof(bnames[0]), "%s", e->d_name);
+			Ovr *o = ovr_get(p, 0);
+			add_item(o && o->name[0] ? o->name : e->d_name, "DIR", -1 - nbnames);
+			nbnames++;
+		}
+		if (d) closedir(d);
+		if (nitems) qsort(items, nitems, sizeof(Item), cmp_item_label);   /* folders first, then games */
+		start = nitems;
+		for (int i = 0; i < ngames; i++) {
+			const char *p = games[i].path;
+			if (strncmp(p, bdir, bl) || p[bl] != '/' || strchr(p + bl + 1, '/')) continue;
+			add_item(games[i].title, is_fav(p) ? FAV_STAR : systems[games[i].sys].tag, i);
+		}
+		if (nitems > start) qsort(&items[start], nitems - start, sizeof(Item), cmp_item_label);
 		break;
 	}
 	case S_FAVS: add_game_items(FAV_FILE); break;
@@ -1916,11 +2142,11 @@ static void go_back(void)
 	if (scr == S_MAIN) { sel = main_sel; refresh_main(); }
 }
 
-static void launch_entry(const char *sys, const char *path, const char *last)
+static void launch_entry(const char *sys, const char *path, const char *last, const char *core)
 {
 	mkdir("/run/galla", 0755);
 	FILE *f = fopen(LAUNCH_FILE, "w");
-	if (f) { fprintf(f, "%s\n%s\n", sys, path); fclose(f); }
+	if (f) { fprintf(f, "%s\n%s\n%s\n", sys, path, core ? core : ""); fclose(f); }
 	if (last) {
 		f = fopen(LAST_FILE, "w");
 		if (f) { fprintf(f, "%s\n", last); fclose(f); }
@@ -1929,12 +2155,53 @@ static void launch_entry(const char *sys, const char *path, const char *last)
 
 static void launch_game(int gi)
 {
-	launch_entry(systems[games[gi].sys].dir, games[gi].path, games[gi].path);
+	launch_entry(systems[games[gi].sys].dir, games[gi].path, games[gi].path, games[gi].core);
 	push_history(games[gi].path);
 	bump_activity(games[gi].path);
 }
 
-static int is_game_list(void) { return scr == S_GAMES || scr == S_FAVS || scr == S_HIST; }
+static int is_game_list(void) { return scr == S_GAMES || scr == S_FAVS || scr == S_HIST || scr == S_BROWSE; }
+
+/* a game with no system and no core cannot start: say how to fix that instead of a silent failure */
+static void try_launch(int gi, int *quit)
+{
+	Game *g = &games[gi];
+	if (bios_blocked(systems[g->sys].dir)) return;     /* shows the dialog */
+	if (g->sys == unk_sys && !g->core[0]) {
+		snprintf(notice[0], sizeof(notice[0]), "Unknown system");
+		snprintf(notice[1], sizeof(notice[1]), "%.28s", g->title);
+		snprintf(notice[2], sizeof(notice[2]), "Press SELECT, then set");
+		snprintf(notice[3], sizeof(notice[3]), "a System or a Core");
+		return;
+	}
+	launch_game(gi);
+	*quit = 1;
+}
+
+static void browse_into(const char *name)
+{
+	char n[256];
+	size_t l = strlen(bdir);
+	snprintf(n, sizeof(n), "%s", name);
+	if (bdepth < 16) bsel[bdepth] = sel;
+	bdepth++;
+	snprintf(bdir + l, sizeof(bdir) - l, "/%s", n);
+	sel = 0; scroll_pos = 0;
+	build();
+}
+
+static int browse_up(void)                             /* 0 when already at roms/ */
+{
+	char *sl;
+	if (!bdepth) return 0;
+	if ((sl = strrchr(bdir, '/'))) *sl = 0;
+	bdepth--;
+	sel = bdepth < 16 ? bsel[bdepth] : 0;
+	build();
+	if (sel >= nitems) sel = nitems ? nitems - 1 : 0;
+	scroll_pos = (float)sel;
+	return 1;
+}
 
 /* ---------------------------------------------------------- main screen */
 
@@ -2059,6 +2326,25 @@ static void draw_preview(const Game *g)
 	text(tag, 1, K_DIM, px + PANEL_W / 2, ty, T_C, 255);
 }
 
+static void draw_folder_card(void)
+{
+	int px = PANEL_X, py = LIST_TOP + 2;
+	char line[3][64], lab[64];
+	int nl = wrap_text(items[sel].label, PANEL_W / PXF_ADV, 3, line);
+	pshadow(px, py, PANEL_W, PANEL_W, 130);
+	pbox(px, py, PANEL_W, PANEL_W, K_PANEL, K_REDL);
+	rect(px + 4 + 14, py + 4 + 18, 24, 8, K_RED);       /* folder tab + body */
+	rect(px + 4 + 14, py + 4 + 24, COVER - 28, 40, K_RED);
+	rect(px + 4 + 16, py + 4 + 28, COVER - 32, 34, K_REDM);
+	text("FOLDER", 1, K_WHITE, px + 4 + COVER / 2, py + 4 + 38, T_C | T_BOLD, 255);
+	int ty = py + PANEL_W + 6;
+	for (int i = 0; i < nl; i++, ty += PXF_LINE) text(line[i], 1, K_WHITE, px + PANEL_W / 2, ty, T_C, 255);
+	ty += 3;
+	snprintf(lab, sizeof(lab), "A open  SEL options");
+	fit_text(lab, 1, PANEL_W + 4, lab, sizeof(lab));
+	text(lab, 1, K_DIM, px + PANEL_W / 2, ty, T_C, 255);
+}
+
 static void draw_list(float dt, Uint32 now)
 {
 	int preview = is_game_list() && nitems;
@@ -2113,7 +2399,10 @@ static void draw_list(float dt, Uint32 now)
 		rect_a(sx, LIST_TOP, 2, sh, K_BLACK, 140);
 		rect(sx, ty, 2, th, K_REDL);
 	}
-	if (preview) draw_preview(&games[items[sel].ref]);
+	if (preview) {
+		if (items[sel].ref >= 0) draw_preview(&games[items[sel].ref]);
+		else draw_folder_card();
+	}
 }
 
 /* ------------------------------------------------------- input tester */
@@ -2194,6 +2483,243 @@ static void do_power(int what)
 	else (void)!system("/sbin/poweroff");
 }
 
+/* ------------------------------------------------- Select menu (options for a game or folder) */
+
+enum { OPT_RENAME, OPT_SYSTEM, OPT_CORE, OPT_RESET, OPT_N };
+static int opt_open, opt_isdir, opt_sel, opt_kb, opt_dirty;
+static char opt_path[PATH_MAX];
+
+/* rename keyboard */
+static const char *const KB_ROWS[5] = { "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._ ", "()&'!+,#:~" };
+static char kb_buf[120];
+static int kb_r, kb_c, kb_shift;
+
+static void opt_cur_name(char *out, size_t n)
+{
+	Ovr *o = ovr_get(opt_path, 0);
+	if (o && o->name[0]) { snprintf(out, n, "%s", o->name); return; }
+	const char *b = strrchr(opt_path, '/');
+	b = b ? b + 1 : opt_path;
+	if (opt_isdir) { snprintf(out, n, "%s", b); return; }
+	char stem[160];
+	snprintf(stem, sizeof(stem), "%s", b);
+	char *dot = strrchr(stem, '.');
+	if (dot) *dot = 0;
+	clean_title(stem, out, n);
+}
+
+static void opt_begin(const char *path, int isdir)
+{
+	snprintf(opt_path, sizeof(opt_path), "%s", path);
+	opt_isdir = isdir; opt_open = 1; opt_sel = 0; opt_kb = 0; opt_dirty = 0;
+}
+
+static void select_options(void)
+{
+	int r = items[sel].ref;
+	if (r < 0 && scr == S_BROWSE) {
+		char p[PATH_MAX];
+		snprintf(p, sizeof(p), "%s/%s", bdir, bnames[-1 - r]);
+		opt_begin(p, 1);
+	} else if (r >= 0 && r < ngames) {
+		opt_begin(games[r].path, 0);
+	}
+}
+
+static void opt_close(void)
+{
+	opt_open = 0; opt_kb = 0;
+	if (opt_dirty) {                                   /* re-sort everything once, not on every choice */
+		int keep = sel;
+		scan_roms();
+		build();
+		sel = keep < nitems ? keep : (nitems ? nitems - 1 : 0);
+		scroll_pos = (float)sel;
+		opt_dirty = 0;
+	}
+}
+
+static void opt_cycle(int row, int dir)
+{
+	Ovr *o = ovr_get(opt_path, 1);
+	if (!o) return;
+	if (row == OPT_SYSTEM) {
+		int cur = o->sys[0] ? sys_index(o->sys) : -1;      /* -1 = automatic */
+		do {
+			cur += dir;
+			if (cur >= nsys) cur = -1;
+			if (cur < -1) cur = nsys - 1;
+		} while (cur >= 0 && cur == unk_sys);
+		snprintf(o->sys, sizeof(o->sys), "%s", cur < 0 ? "" : systems[cur].dir);
+	} else if (row == OPT_CORE) {
+		const char *cl[MAXSYS];
+		int n = core_list(cl, MAXSYS), cur = -1;
+		for (int i = 0; i < n; i++) if (!strcmp(o->core, cl[i])) cur = i;
+		cur += dir;
+		if (cur >= n) cur = -1;
+		if (cur < -1) cur = n - 1;
+		snprintf(o->core, sizeof(o->core), "%s", cur < 0 ? "" : cl[cur]);
+	} else return;
+	opt_dirty = 1;
+	ovr_save();
+}
+
+static char kb_key(int r, int c)
+{
+	char ch = KB_ROWS[r][c];
+	return (kb_shift && ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
+}
+
+static void kb_type(char ch)
+{
+	size_t l = strlen(kb_buf);
+	if (l + 1 < sizeof(kb_buf) && l < 100) { kb_buf[l] = ch; kb_buf[l + 1] = 0; }
+}
+static void kb_back(void) { size_t l = strlen(kb_buf); if (l) kb_buf[l - 1] = 0; }
+
+static void kb_done(void)
+{
+	Ovr *o = ovr_get(opt_path, 1);
+	size_t l = strlen(kb_buf);
+	while (l && kb_buf[l - 1] == ' ') kb_buf[--l] = 0;
+	if (o) {
+		snprintf(o->name, sizeof(o->name), "%s", kb_buf);   /* empty = back to the automatic name */
+		opt_dirty = 1;
+		ovr_save();
+	}
+	opt_kb = 0;
+}
+
+static void kb_input(int act, int rp)
+{
+	if (rp >= 0 && rp == BTN_STA_CODE) { kb_done(); return; }
+	if (rp >= 0 && rp == BTN_SEL_CODE) { kb_shift ^= 1; return; }
+	if (act == A_X) { kb_back(); return; }
+	if (act == A_BACK) { opt_kb = 0; return; }
+	if (act == A_UP) {
+		if (kb_r == 5) kb_c = clampi(kb_c * 4 + 1, 0, 9);
+		kb_r = kb_r > 0 ? kb_r - 1 : 5;
+		if (kb_r == 5) kb_c = clampi(kb_c * 3 / 10, 0, 2);
+	} else if (act == A_DOWN) {
+		if (kb_r < 5) kb_r++; else kb_r = 0;
+		if (kb_r == 5) kb_c = clampi(kb_c * 3 / 10, 0, 2);
+		else if (kb_r == 0 && kb_c > 9) kb_c = 9;
+	} else if (act == A_LEFT) {
+		int w = kb_r == 5 ? 3 : 10;
+		kb_c = (kb_c + w - 1) % w;
+	} else if (act == A_RIGHT) {
+		int w = kb_r == 5 ? 3 : 10;
+		kb_c = (kb_c + 1) % w;
+	} else if (act == A_OK) {
+		if (kb_r < 5) kb_type(kb_key(kb_r, kb_c));
+		else if (kb_c == 0) kb_shift ^= 1;
+		else if (kb_c == 1) kb_back();
+		else kb_done();
+	}
+}
+
+static void opt_input(int act, int rp)
+{
+	if (opt_kb) { kb_input(act, rp); return; }
+	if (act == A_UP) opt_sel = (opt_sel + OPT_N - 1) % OPT_N;
+	else if (act == A_DOWN) opt_sel = (opt_sel + 1) % OPT_N;
+	else if (act == A_LEFT) opt_cycle(opt_sel, -1);
+	else if (act == A_RIGHT) opt_cycle(opt_sel, 1);
+	else if (act == A_BACK) opt_close();
+	else if (act == A_OK) {
+		if (opt_sel == OPT_RENAME) {
+			opt_cur_name(kb_buf, sizeof(kb_buf));
+			kb_r = 1; kb_c = 0; kb_shift = 1; opt_kb = 1;
+		} else if (opt_sel == OPT_RESET) {
+			Ovr *o = ovr_get(opt_path, 1);
+			if (o) { o->name[0] = o->sys[0] = o->core[0] = 0; opt_dirty = 1; ovr_save(); }
+		} else opt_cycle(opt_sel, 1);
+	}
+}
+
+static void draw_options(void)
+{
+	static const char *const LAB[OPT_N] = { "Rename", "System", "Core", "Reset" };
+	const int dw = 216, dh = 122;
+	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 4;
+	char buf[PL], val[OPT_N][PL];
+	Hint h[] = { { "A", "Change" }, { "B", "Close" } };
+	Ovr *o = ovr_get(opt_path, 0);
+	const char *base = strrchr(opt_path, '/');
+	base = base ? base + 1 : opt_path;
+
+	opt_cur_name(val[OPT_RENAME], PL);
+	if (o && o->sys[0] && sys_index(o->sys) >= 0) snprintf(val[OPT_SYSTEM], PL, "%s", systems[sys_index(o->sys)].name);
+	else {
+		const char *inh = ovr_inherit(opt_path, 1);        /* set on a parent folder, or detected */
+		int y2 = inh ? sys_index(inh) : -1;
+		if (y2 < 0) y2 = detect_sys(opt_path);
+		snprintf(val[OPT_SYSTEM], PL, "Auto: %s", systems[y2].tag);
+	}
+	if (o && o->core[0]) {
+		snprintf(val[OPT_CORE], PL, "%s", o->core);
+		char *u = strstr(val[OPT_CORE], "_libretro");
+		if (u) *u = 0;
+	} else {
+		const char *inh = ovr_inherit(opt_path, 2);
+		snprintf(val[OPT_CORE], PL, "%s", inh ? "From folder" : "Auto");
+	}
+	val[OPT_RESET][0] = 0;
+
+	rect_a(0, 0, LW, LH, K_BLACK, 170);
+	pshadow(x, y, dw, dh, 160);
+	pbox(x, y, dw, dh, K_REDD, K_WHITE);
+	rect(x + 3, y + 3, dw - 6, 1, K_REDM);
+	fit_text(base, 1, dw - 20, buf, sizeof(buf));
+	text(buf, 1, K_WHITE, LW / 2, y + 9, T_C | T_BOLD, 255);
+	for (int i = 0; i < OPT_N; i++) {
+		int ry = y + 22 + i * 18, on = i == opt_sel, vw = 0;
+		char v[PL];
+		if (on) pbox(x + 6, ry, dw - 12, 16, K_RED, K_REDL);
+		text(LAB[i], 1, on ? K_WHITE : K_DIM, x + 12, ry + 4, T_L, 255);
+		fit_text(val[i], 1, dw - 80, v, sizeof(v));
+		vw = text_w(v, 1, 0);
+		(void)vw;
+		text(v, 1, on ? K_WHITE : K_DIM, x + dw - 12, ry + 4, T_R, 255);
+	}
+	draw_hints(h, 2, (LW - hints_w(h, 2)) / 2, y + dh - 18);
+}
+
+static void draw_keyboard(void)
+{
+	const int dw = 224, dh = 158, cw = 20, ch = 14;
+	int x = (LW - dw) / 2, y = (LH - dh) / 2;
+	int gx = x + (dw - 10 * cw) / 2, gy = y + 36;
+	char shown[PL], lab[2] = { 0, 0 };
+	size_t l = strlen(kb_buf);
+	const char *tail = kb_buf + (l > 30 ? l - 30 : 0);
+	static const char *const BTN[3] = { "SHIFT", "DEL", "DONE" };
+
+	rect_a(0, 0, LW, LH, K_BLACK, 200);
+	pshadow(x, y, dw, dh, 160);
+	pbox(x, y, dw, dh, K_REDD, K_WHITE);
+	text("Rename", 1, K_WHITE, LW / 2, y + 7, T_C | T_BOLD, 255);
+	pbox(x + 8, y + 18, dw - 16, 14, K_BLACK, K_REDL);
+	snprintf(shown, sizeof(shown), "%s%s", tail, (SDL_GetTicks() / 400) & 1 ? "_" : " ");
+	text(shown, 1, K_WHITE, x + 12, y + 22, T_L, 255);
+	for (int r = 0; r < 5; r++)
+		for (int c = 0; c < 10; c++) {
+			int cx = gx + c * cw, cy = gy + r * (ch + 1), on = r == kb_r && c == kb_c;
+			rect(cx, cy, cw - 1, ch, on ? K_RED : K_REDM);
+			if (on) rect(cx, cy, cw - 1, 1, K_REDL);
+			lab[0] = kb_key(r, c);
+			if (lab[0] == ' ') text("SP", 1, K_WHITE, cx + (cw - 1) / 2, cy + 3, T_C | T_FLAT, 255);
+			else text(lab, 1, K_WHITE, cx + (cw - 1) / 2, cy + 3, T_C | T_FLAT, 255);
+		}
+	for (int b = 0; b < 3; b++) {
+		int bw = 10 * cw / 3, cx = gx + b * bw, cy = gy + 5 * (ch + 1), on = kb_r == 5 && kb_c == b;
+		rect(cx, cy, bw - 2, ch, on ? K_RED : K_REDM);
+		if (b == 0 && kb_shift) rect(cx, cy + ch - 2, bw - 2, 2, K_WHITE);
+		text(BTN[b], 1, K_WHITE, cx + (bw - 2) / 2, cy + 3, T_C | T_FLAT, 255);
+	}
+	text("SEL shift  START done  X del", 1, K_DIM, LW / 2, y + dh - 11, T_C, 255);
+}
+
 /* -------------------------------------------------------------- frame */
 
 static void draw_frame(float dt, float t, Uint32 now, float fade)
@@ -2229,16 +2755,17 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	}
 	default: {
 		int act = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ || scr == S_APPS || is_game_list();
-		Hint h[3];
+		Hint h[4];
 		int n = 0;
 		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ ? "Select" : "Open"; }
 		h[n].glyph = "B"; h[n++].label = "Back";
-		if (is_game_list()) { h[n].glyph = "X"; h[n++].label = "Favourite"; }
+		if (is_game_list()) { h[n].glyph = "X"; h[n++].label = "Fav"; h[n].glyph = "S"; h[n++].label = "Options"; }
 		draw_list(dt, now);
 		draw_footer(h, n);
 		break;
 	}
 	}
+	if (opt_open) { draw_options(); if (opt_kb) draw_keyboard(); }
 	if (confirm) draw_confirm();
 	if (notice[0][0]) draw_notice();
 	if (fade > 0.f) rect_a(0, 0, LW, LH, K_BLACK, (int)(clampf(fade, 0, 1) * 255));
@@ -2296,15 +2823,22 @@ static void handle_ok(int *quit)
 		case 7: confirm = 2; break;
 		}
 		break;
-	case S_SYSTEMS: if (nitems) enter(S_GAMES, items[sel].ref); break;
+	case S_SYSTEMS:
+		if (!nitems) break;
+		if (items[sel].ref == REF_BROWSE) { snprintf(bdir, sizeof(bdir), "%s", ROMS_TOP); bdepth = 0; enter(S_BROWSE, 0); }
+		else enter(S_GAMES, items[sel].ref);
+		break;
+	case S_BROWSE:
+		if (!nitems) break;
+		if (items[sel].ref < 0) browse_into(bnames[-1 - items[sel].ref]);
+		else try_launch(items[sel].ref, quit);
+		break;
 	case S_GAMES: case S_FAVS: case S_HIST:
 		if (!nitems) break;
-		if (bios_blocked(systems[games[items[sel].ref].sys].dir)) break;   /* shows the dialog */
-		launch_game(items[sel].ref);
-		*quit = 1;
+		try_launch(items[sel].ref, quit);
 		break;
 	case S_APPS:
-		if (nitems) { launch_entry("app", apps[items[sel].ref], NULL); *quit = 1; }
+		if (nitems) { launch_entry("app", apps[items[sel].ref], NULL, NULL); *quit = 1; }
 		break;
 	case S_INFO:
 		if (!nitems) break;
@@ -2495,6 +3029,7 @@ int main(void)
 
 		if (!quit) {
 			int act = poll_input(now);
+			int rp = raw_press;                      /* raw press of this frame (Select, Start ...) for the popup menus */
 			if (mapping) {
 				if (raw_press >= 0) mapper_press(raw_press);
 				act = A_NONE; rep_dir = A_NONE;
@@ -2502,7 +3037,7 @@ int main(void)
 			raw_press = -1;
 			if (asleep) {
 				if (last_input != slept_mark) { screen_wake(); rep_dir = A_NONE; }   /* the waking press is swallowed */
-				act = A_NONE;
+				act = A_NONE; rp = -1;
 			} else if (timeout_get() && !mapping && scr != S_TESTER && now - last_input >= (Uint32)timeout_get() * 1000u) {
 				screen_sleep(last_input);
 			}
@@ -2513,6 +3048,8 @@ int main(void)
 			} else if (confirm) {
 				if (act == A_OK) { do_power(confirm); confirm = 0; }
 				else if (act == A_BACK) confirm = 0;
+			} else if (opt_open) {
+				opt_input(act, rp);
 			} else if (scr == S_TESTER) {
 				if (held[BTN_SEL_CODE] && held[BTN_STA_CODE]) { go_back(); memset(held, 0, sizeof(held)); }
 			} else if (scr == S_MAIN) {
@@ -2521,14 +3058,15 @@ int main(void)
 				else if (act == A_UP || act == A_DOWN) sel = (sel + 4) % 8;
 				else if (act == A_OK) handle_ok(&quit);
 			} else {
-				if (act == A_UP && nitems) sel = sel > 0 ? sel - 1 : nitems - 1;
+				if (rp >= 0 && rp == BTN_SEL_CODE && is_game_list() && nitems) select_options();
+				else if (act == A_UP && nitems) sel = sel > 0 ? sel - 1 : nitems - 1;
 				else if (act == A_DOWN && nitems) sel = sel + 1 < nitems ? sel + 1 : 0;
 				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx <= 1) settings_adjust(act == A_RIGHT ? 1 : -1);
 				else if (act == A_LEFT && nitems) sel = (int)fmaxf(0, sel - (LIST_VIS - 1));
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
-				else if (act == A_BACK) go_back();
-				else if (act == A_X && is_game_list() && nitems) {
+				else if (act == A_BACK) { if (!(scr == S_BROWSE && browse_up())) go_back(); }
+				else if (act == A_X && is_game_list() && nitems && items[sel].ref >= 0) {
 					int keep = sel;
 					toggle_fav(games[items[sel].ref].path);
 					build();
@@ -2545,7 +3083,7 @@ int main(void)
 
 		if (sel != last_sel || scr != last_scr) {
 			last_sel = sel; last_scr = scr; sel_since = now;
-			sel_plays = is_game_list() && nitems ? plays_for(games[items[sel].ref].path) : 0;
+			sel_plays = is_game_list() && nitems && items[sel].ref >= 0 ? plays_for(games[items[sel].ref].path) : 0;
 		}
 
 		if (fade > 0.f && !quit) fade = fmaxf(0.f, fade - dt * 3.f);
@@ -2573,7 +3111,7 @@ int main(void)
 	}
 out:
 	if (asleep) screen_wake();                     /* never leave the backlight off behind us */
-	free(games); free(items);
+	free(games); free(items); free(ovr); free(bnames);
 	SDL_DestroyRenderer(ren);
 	if (pres_tex) SDL_DestroyTexture(pres_tex);
 	if (pres_ren) SDL_DestroyRenderer(pres_ren);
