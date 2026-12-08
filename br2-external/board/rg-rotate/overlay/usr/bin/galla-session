@@ -152,6 +152,17 @@ while :; do
 			[ -r "$f" ] && echo "cpu0 governor $(cat "$f")"; done
 			[ -d /sys/devices/system/cpu/cpu0/cpufreq ] || echo "no cpufreq in this kernel: CPU clock cannot be changed from userspace"
 		} >/run/galla/perf.txt 2>&1 ) &
+		# Live debug: snapshot state to the card every 4 s for ~90 s, so a hung game (grey screen, forced power-off)
+		# still leaves ROMS:/galla/live-debug.log behind. Ends by itself, and is killed when the game exits normally.
+		: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
+		( n=0; while [ $n -lt 22 ]; do
+			sleep 4; n=$((n + 1))
+			{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
+			  echo "-- retroarch.log"; tail -n 40 /run/galla/retroarch.log 2>/dev/null
+			  echo "-- dmesg"; dmesg 2>/dev/null | tail -n 40; echo; } >>/mnt/ROMS/galla/live-debug.log 2>/dev/null
+			sync
+		done ) &
+		livedbg=$!
 		# Same environment and priority RG OS gives RetroArch: no SDL video (it renders through KMS/GL itself),
 		# a shader cache, and a better scheduling priority than the launcher.
 		mkdir -p /tmp/mesa-cache
@@ -238,6 +249,7 @@ while :; do
 			wait "$ra" 2>/dev/null
 			break
 		done
+		kill "$livedbg" 2>/dev/null
 		perf_off
 		rm -f /run/galla/ra.cmd /run/galla/ra.vol
 		# Keep the renderer / audio / fps lines where a PC can read them.
