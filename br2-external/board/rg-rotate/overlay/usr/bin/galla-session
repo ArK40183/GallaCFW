@@ -155,11 +155,20 @@ while :; do
 		# Live debug: snapshot state to the card every 4 s for ~90 s, so a hung game (grey screen, forced power-off)
 		# still leaves ROMS:/galla/live-debug.log behind. Ends by itself, and is killed when the game exits normally.
 		: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
-		( n=0; while [ $n -lt 22 ]; do
+		( n=0; while [ $n -lt 15 ]; do
 			sleep 4; n=$((n + 1))
 			{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
-			  echo "-- retroarch.log"; tail -n 40 /run/galla/retroarch.log 2>/dev/null
-			  echo "-- dmesg"; dmesg 2>/dev/null | tail -n 40; echo; } >>/mnt/ROMS/galla/live-debug.log 2>/dev/null
+			  echo "-- retroarch.log (last 12)"; tail -n 12 /run/galla/retroarch.log 2>/dev/null
+			  # Is RetroArch running or blocked? State, kernel wait point per thread, CPU ticks, which DRM node it holds.
+			  for pid in $(pidof retroarch 2>/dev/null); do
+				echo "-- retroarch pid $pid: $(grep -E '^State' /proc/$pid/status 2>/dev/null) cpu_ticks(utime stime)=$(cut -d' ' -f14,15 /proc/$pid/stat 2>/dev/null)"
+				echo "   thread wchan: $(for t in /proc/$pid/task/*/wchan; do printf '%s ' "$(cat $t 2>/dev/null)"; done)"
+				ls -l /proc/$pid/fd 2>/dev/null | grep -E 'dri|input' | sed 's/.* \/dev/   fd \/dev/'
+			  done
+			  [ -n "$(pidof retroarch 2>/dev/null)" ] || echo "-- retroarch is NOT running"
+			  echo "-- drm connectors"; for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && echo "$(basename $c) status=$(cat $c/status) enabled=$(cat $c/enabled 2>/dev/null) dpms=$(cat $c/dpms 2>/dev/null)"; done
+			  echo "-- display irqs (should rise while frames are shown)"; grep -i -E 'dpu|dsi|sprd.*drm|display' /proc/interrupts 2>/dev/null
+			  echo "-- dmesg (non-WCN, last 20)"; dmesg 2>/dev/null | grep -v -E 'WCN|mdbg' | tail -n 20; echo; } >>/mnt/ROMS/galla/live-debug.log 2>/dev/null
 			sync
 		done ) &
 		livedbg=$!
