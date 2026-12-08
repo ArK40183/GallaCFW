@@ -2230,9 +2230,15 @@ static void build(void)
 	case S_CREDITS:
 		add_item("GallaOS", GALLA_VERSION, 0);
 		add_item("Layout from", "MustardOS", 0);
+		add_item("Input & audio ref", "RG OS", 0);
 		add_item("Kernel port", "beebono", 0);
 		add_item("Emulation", "RetroArch", 0);
-		add_item("Cores", "Beetle NGP, Gambatte", 0);
+		add_item("GB / GBC", "Gambatte", 0);
+		add_item("GBA", "mGBA", 0);
+		add_item("Sega", "Genesis Plus GX", 0);
+		add_item("NGP / NGPC", "Beetle NGP", 0);
+		add_item("WonderSwan", "Beetle WonderSwan", 0);
+		add_item("Graphics", "SDL2, Mesa", 0);
 		add_item("Built with", "Buildroot", 0);
 		add_item("Pixel font", "Galla 5x7", 0);
 		break;
@@ -2246,7 +2252,10 @@ static void build(void)
 		snprintf(buf, sizeof(buf), "%d.%d.%d", iv->major, iv->minor, iv->patch);
 		add_item("SDL2_image", buf, 0);
 		add_item("Gambatte", "GB / GBC core", 0);
+		add_item("mGBA", "GBA core", 0);
+		add_item("Genesis Plus GX", "Sega core", 0);
 		add_item("Beetle NGP", "NGP / NGPC core", 0);
+		add_item("Beetle WonderSwan", "WS / WSC core", 0);
 		add_item("Mesa", "panfrost", 0);
 		uname(&u);
 		add_item("Linux", u.release, 0);
