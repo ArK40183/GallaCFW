@@ -105,13 +105,21 @@ while :; do
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue
 		fi
-		core="$(core_for "$sys")"
-		# a core picked in the launcher's Select menu (per game or folder) beats the system's default
-		[ -n "$ocore" ] && core="$CORE_DIR/$ocore"
-		if [ -z "$core" ] || [ ! -f "$core" ]; then
-			echo "no core for system '$sys' (looked for: $core)" >/run/galla/retroarch.log
-			sleep 3
-			continue
+		if [ "$sys" = "retroarch" ]; then
+			# Applications > RetroArch: RetroArch's own menu with no content loaded (load a core and a game from there,
+			# change its settings, or Quit RetroArch to come back here).
+			core=""
+			set -- --menu
+		else
+			core="$(core_for "$sys")"
+			# a core picked in the launcher's Select menu (per game or folder) beats the system's default
+			[ -n "$ocore" ] && core="$CORE_DIR/$ocore"
+			if [ -z "$core" ] || [ ! -f "$core" ]; then
+				echo "no core for system '$sys' (looked for: $core)" >/run/galla/retroarch.log
+				sleep 3
+				continue
+			fi
+			set -- -L "$core" "$rom"
 		fi
 		# Optional per-device overrides, editable from a PC (see README, "Performance").
 		extra=""
@@ -136,7 +144,12 @@ while :; do
 		# render fails there is simply no overlay, and galla-gamemenu then never opens a menu it could not show.
 		rm -rf /run/galla/gamemenu
 		gtitle="${rom##*/}"; gtitle="${gtitle%.*}"
-		if /usr/bin/galla-gamemenu --render /run/galla/gamemenu "$gtitle" 2>/run/galla/gamemenu-render.log; then
+		if [ "$sys" = "retroarch" ]; then
+			# RetroArch's own menu is the UI here: no side-menu overlay, and the entries the game config hides are shown
+			sed -i -e 's/^menu_show_load_core = .*/menu_show_load_core = "true"/' \
+				-e 's/^menu_show_configurations = .*/menu_show_configurations = "true"/' "$cfg"
+			echo "libretro_directory = \"$CORE_DIR\"" >>"$cfg"
+		elif /usr/bin/galla-gamemenu --render /run/galla/gamemenu "$gtitle" 2>/run/galla/gamemenu-render.log; then
 			cat >>"$cfg" <<'GMEOF'
 input_overlay_enable = "true"
 input_overlay = "/run/galla/gamemenu/gamemenu.cfg"
@@ -241,7 +254,7 @@ GMEOF
 			esac
 			dbase="$(dmesg 2>/dev/null | wc -l)"
 			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
-				$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
+				$NICE retroarch -v --config "$cfg" $extra "$@" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
 			verdict=hung; i=0; limit=60                                  # ~15 s for video to come up ...
 			[ "$t" = "$last" ] && limit=160                              # ... but ~40 s for the last choice (software GL starts slowly)

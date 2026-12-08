@@ -2037,11 +2037,11 @@ static int count_apps(void)
 	DIR *d = opendir(APP_DIR);
 	struct dirent *e;
 	int n = 0;
-	if (!d) return 0;
+	if (!d) return 1;   /* RetroArch is always there */
 	while ((e = readdir(d)))
 		if (e->d_name[0] != '.' && has_ext(e->d_name, ext, 1)) n++;
 	closedir(d);
-	return n;
+	return n + 1;
 }
 
 static void refresh_main(void)
@@ -2142,6 +2142,7 @@ static void build(void)
 		DIR *d = opendir(APP_DIR);
 		struct dirent *e;
 		napps = 0;
+		add_item("RetroArch", "", -1);   /* built in: RetroArch's own menu (handled by galla-session) */
 		while (d && (e = readdir(d)) && napps < MAXL) {
 			if (e->d_name[0] == '.' || !has_ext(e->d_name, ext, 1)) continue;
 			snprintf(apps[napps], PL, "%s/%s", APP_DIR, e->d_name);
@@ -3032,7 +3033,10 @@ static void handle_ok(int *quit)
 		try_launch(items[sel].ref, quit);
 		break;
 	case S_APPS:
-		if (nitems) { launch_entry("app", apps[items[sel].ref], NULL, NULL); *quit = 1; }
+		if (!nitems) break;
+		if (items[sel].ref < 0) launch_entry("retroarch", "menu", NULL, NULL);
+		else launch_entry("app", apps[items[sel].ref], NULL, NULL);
+		*quit = 1;
 		break;
 	case S_INFO:
 		if (!nitems) break;

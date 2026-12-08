@@ -91,7 +91,7 @@ Pixel-art, MustardOS-style frontend in red and black (SDL2 software renderer, dr
 | Explore Content | **Browse Folders**, All Games, then one entry per system that has games (plus Unknown) |
 | Collection | favourites |
 | History | recently played |
-| Applications | `ROMS:/galla/apps/*.sh` scripts |
+| Applications | **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts |
 | Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, BIOS Files, Credits, Reload Frontend, Third Party |
 | Configuration | General Settings (the other pages are placeholders) |
 | Reboot / Shutdown | confirmation dialog |
