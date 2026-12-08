@@ -12,5 +12,6 @@ source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-wswan/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-fceumm/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-snes9x/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-pce/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-stella/Config.in"
 
 endmenu

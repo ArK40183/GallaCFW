@@ -1,0 +1,5 @@
+config BR2_PACKAGE_GALLA_CORE_STELLA
+	bool "galla-core-stella"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Libretro Atari 2600 core (Stella 2014).

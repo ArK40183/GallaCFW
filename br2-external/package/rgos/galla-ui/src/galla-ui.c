@@ -98,7 +98,8 @@ static const char *const DEFAULT_CORES =
 	"fds|Famicom Disk System|FDS|fceumm_libretro.so|.fds .qd .zip\n"
 	"snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc .smc .swc .fig .zip\n"
 	"pce|PC Engine / TurboGrafx-16|PCE|mednafen_pce_fast_libretro.so|.pce .sgx .zip\n"
-	"pcecd|PC Engine CD|PCECD|mednafen_pce_fast_libretro.so|.cue .chd .zip\n";
+	"pcecd|PC Engine CD|PCECD|mednafen_pce_fast_libretro.so|.cue .chd .zip\n"
+	"atari2600|Atari 2600|A2600|stella2014_libretro.so|.a26 .bin .zip\n";
 
 /* big enough for a cores.conf with many systems and comments; a smaller buffer silently drops the lines past it */
 #define CONF_BUF 8192
