@@ -123,7 +123,15 @@ while :; do
 		# + the sound card, chosen and un-muted the way RG OS does (RetroArch's "default" ALSA device stalls every frame).
 		cfg=/run/galla/retroarch.cfg
 		cp /etc/galla/retroarch.cfg "$cfg"
-		/usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log && cat /run/galla/input.cfg >>"$cfg"
+		# RetroArch keeps the FIRST occurrence of a key in a config file (later duplicates are ignored), so appending the
+		# generated binds after the base file's default binds would change nothing: the defaults (and joypad_index 0) would
+		# always win and a pad mapped differently on the first-boot mapper would be wrong in games. Drop every base line
+		# the generated binds redefine, then append them.
+		if /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
+			awk 'NR == FNR { if ($0 !~ /^#/ && (i = index($0, " ="))) gen[substr($0, 1, i - 1)] = 1; next }
+				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
+				/run/galla/input.cfg /etc/galla/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
+		fi
 		adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
 		[ -n "$adev" ] && echo "audio_device = \"$adev\"" >>"$cfg"
 		# Game volume from Settings > General (percent, 100 = unchanged): 0 mutes, anything else is a gain in dB.
