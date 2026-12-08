@@ -26,6 +26,7 @@
 #define LW 240
 #define LH 240
 #define LOGO_FILE "/usr/share/galla/bootlogo.ppm"
+#define CUSTOM_LOGO "/mnt/ROMS/galla/bootlogo.ppm"   /* Settings > Customisation > Boot logo, once the card is mounted */
 
 typedef struct { unsigned char r, g, b; } Rgb;
 
@@ -228,12 +229,14 @@ static void blit(struct fbi *f, const Rgb *src, int sw, int sh)
 	free(row);
 }
 
-static int logo(void)
+static int logo(int custom)
 {
 	struct fbi f;
 	Rgb *img;
 	int w = LW, h = LH;
 
+	/* custom: swap in the user's picture; if it is missing or not a valid PPM keep whatever is on screen */
+	if (custom && !(img = load_ppm(CUSTOM_LOGO, &w, &h))) return 0;
 	if (fb_open(&f, 1000) < 0) return -1;      /* up to ~20s for the display driver */
 	if (f.var.bits_per_pixel != 32) {
 		memset(f.map, 0, f.fix.smem_len);
@@ -242,7 +245,7 @@ static int logo(void)
 		return 0;
 	}
 	quiet_console();
-	img = load_ppm(LOGO_FILE, &w, &h);
+	if (!custom) img = load_ppm(LOGO_FILE, &w, &h);
 	if (!img) { draw_logo(); img = canvas; w = LW; h = LH; }
 	blit(&f, img, w, h);
 	if (img != canvas) free(img);
@@ -325,6 +328,6 @@ int main(int argc, char **argv)
 {
 	if (argc >= 3 && !strcmp(argv[1], "bar"))
 		return bar(argv[2]);
-	return logo() < 0;
+	return logo(argc >= 2 && !strcmp(argv[1], "custom")) < 0;
 }
 #endif
