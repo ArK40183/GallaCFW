@@ -1454,12 +1454,15 @@ static void logo_toggle(void)
 	logo_sync();
 }
 
-/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo */
+static void sort_step(int dir);
+
+/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort */
 static void custom_step(int which, int dir)
 {
 	if (which == 1) fontsize_toggle();
 	else if (which == 2) density_toggle();
 	else if (which == 3) logo_toggle();
+	else if (which == 4) sort_step(dir);
 	else theme_step(dir);
 }
 
@@ -1511,10 +1514,11 @@ static void hide_empty_toggle(void)
 	if ((f = fopen(HIDEEMPTY_FILE, "w"))) { fprintf(f, "%d\n", hide_empty); fclose(f); }
 }
 
-/* game list order: 0 = A-Z, 1 = most played, 2 = recently played; saved in ROMS:/galla/sortmode */
+/* game list order: 0 = A-Z, 1 = most played, 2 = recently played, 3 = favourites first (then A-Z);
+ * saved in ROMS:/galla/sortmode */
 #define SORT_FILE GALLA_DIR "/sortmode"
-enum { SORT_AZ, SORT_PLAYS, SORT_RECENT, SORT_COUNT };
-static const char *const SORT_NAME[SORT_COUNT] = { "A-Z", "Most played", "Recently played" };
+enum { SORT_AZ, SORT_PLAYS, SORT_RECENT, SORT_FAVS, SORT_COUNT };
+static const char *const SORT_NAME[SORT_COUNT] = { "A-Z", "Most played", "Recently played", "Favourites first" };
 static int sort_mode = -1;                            /* -1 = not loaded yet */
 
 static int sort_get(void)
@@ -1532,6 +1536,12 @@ static void sort_cycle(void)
 	FILE *f;
 	sort_mode = (sort_get() + 1) % SORT_COUNT;
 	if ((f = fopen(SORT_FILE, "w"))) { fprintf(f, "%d\n", sort_mode); fclose(f); }
+}
+
+/* Left/Right in Settings: forward one mode, or back one (= forward COUNT-1 times) */
+static void sort_step(int dir)
+{
+	for (int i = 0; i < (dir > 0 ? 1 : SORT_COUNT - 1); i++) sort_cycle();
 }
 
 static const int *sort_key;                           /* per-game rank for the comparator; higher sorts first */
@@ -1562,6 +1572,9 @@ static void sort_keys(int *key)
 			int gi = find_game(l[i]);
 			if (gi >= 0) key[gi] = MAXL - i;      /* newest first; never played = 0 = last */
 		}
+	} else if (sort_get() == SORT_FAVS) {
+		for (int i = 0; i < ngames; i++)          /* favourites on top; cmp_sorted keeps each group A-Z */
+			key[i] = is_fav(games[i].path) ? 1 : 0;
 	}
 }
 
@@ -2243,6 +2256,7 @@ static void build(void)
 			add_item("Color scheme", THEMES[theme].name, 0);
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
+			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
 		}
 		break;
