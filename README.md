@@ -153,6 +153,14 @@ The Rotate's buttons arrive over a UART, so `galla-serialpad` (`br2-external/pac
 
 **The frame layout in `etc/galla/serialpad.conf` is an unverified placeholder** (`AA 55 <mask lo> <mask hi> <xor>` on `/dev/ttyS1`, 115200). To match the real pad: run `galla-serialpad -c /etc/galla/serialpad.conf --dump`, press buttons, then put the corrected settings in `ROMS:/galla/serialpad.conf` and reboot. Test the parser on a PC with `br2-external/package/galla-serialpad/tests/run.sh`.
 
+## In-game menu
+
+**Tap Menu** during a game (press and release it on its own) to pause and slide a menu in from the left edge: **Resume**, **Restart**, **Quit**. D-pad Up/Down moves, **A** or **Start** picks, **B** or **Menu** again resumes. Quit ends the game and returns to the launcher.
+
+It is a small daemon, `galla-gamemenu` (`package/galla-serialpad/src/galla-gamemenu.c`, started by `S33galla-gamemenu`). RetroArch here has no networking, so it is driven through the same stdin FIFO as the volume keys: `PAUSE_TOGGLE`, `RESET`, `QUIT`. The panel is a RetroArch image overlay (`/usr/share/galla/gamemenu/`) with four screens, hidden plus one per highlighted entry, and RetroArch can only step to the *next* overlay, so moving the highlight up steps round the ring (a brief flicker of the other screens). The art is generated in the launcher's style by `package/galla-serialpad/tools/gen-gamemenu.py <outdir>` (needs Pillow); to change an entry, edit it there and in `galla-gamemenu.c`, and keep the screen order. Logic test: `package/galla-serialpad/tests/gamemenu-test.sh`.
+
+Holding Menu with another button still gives the hotkeys below, so Menu+Start, Menu+Select and the rest behave as before. To turn the panel off, add `input_overlay_enable = "false"` to `ROMS:/galla/retroarch-user.cfg`.
+
 Hotkeys while **holding Menu**: Start exit, Select RetroArch menu, R1/L1 save/load state, D-pad Right/Left state slot +1/-1, R2 fast-forward, X screenshot, A pause.
 
 ## Known limits
