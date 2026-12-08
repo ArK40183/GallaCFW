@@ -146,6 +146,9 @@ while :; do
 		# Color scheme from Settings > Customisation, applied to RetroArch's menu (absent = stock colors).
 		[ -f /mnt/ROMS/galla/rgui-theme.cfg ] && printf '%s\n' 'rgui_menu_color_theme = "0"' \
 			'rgui_menu_theme_preset = "/mnt/ROMS/galla/rgui-theme.cfg"' >>"$cfg"
+		# Show FPS from Settings > General (ROMS:/galla/showfps = 1): RetroArch's on-screen frame counter.
+		showfps=""; [ -f /mnt/ROMS/galla/showfps ] && read -r showfps < /mnt/ROMS/galla/showfps
+		[ "$showfps" = 1 ] && echo 'fps_show = "true"' >>"$cfg"
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
 		rm -f /run/galla/ra.cmd; mkfifo /run/galla/ra.cmd
