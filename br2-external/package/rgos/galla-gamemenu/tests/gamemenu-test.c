@@ -8,6 +8,8 @@ static char sent[4096];
 
 static int ra_pid(void) { return fake_pid; }
 static int ra_ready(int pid) { (void)pid; return fake_ready; }
+static int overlay_ok = 1;
+static int overlay_ready(void) { return overlay_ok; }
 static int ra_send(const char *c)
 {
 	if (fail_send) return -1;
@@ -95,6 +97,28 @@ int main(void)
 
 	/* No game at all */
 	fake_pid = 0; tap(BTN_MODE); expect("no game running", "");
+
+	/* no rendered panel: the menu must not open (and so must not pause the game) */
+	overlay_ok = 0; tap(BTN_MODE); expect("no overlay, no menu", ""); overlay_ok = 1;
+	if (g.open || g.paused) { puts("FAIL opened without overlay"); failures++; }
+
+	/* renderer: every screen plus a cfg whose count matches the navigation */
+	{
+		char dir[] = "/tmp/gamemenu-test-XXXXXX", path[300], line[200];
+		FILE *f;
+		int n = 0;
+		if (!mkdtemp(dir) || render_overlay(dir, "A VERY LONG GAME TITLE THAT MUST BE CLIPPED")) { puts("FAIL render"); failures++; }
+		else {
+			snprintf(path, sizeof(path), "%s/gamemenu.cfg", dir);
+			if ((f = fopen(path, "r"))) { if (fgets(line, sizeof(line), f)) sscanf(line, "overlays = %d", &n); fclose(f); }
+			if (n != OVERLAYS) { printf("FAIL cfg overlays = %d, want %d\n", n, OVERLAYS); failures++; }
+			for (int i = 0; i < NITEMS; i++) {
+				snprintf(path, sizeof(path), "%s/%s.png", dir, ITEMS[i].file);
+				if (access(path, R_OK)) { printf("FAIL missing %s\n", path); failures++; }
+			}
+			if (getenv("GAMEMENU_KEEP")) printf("rendered into %s\n", dir);
+		}
+	}
 
 	puts(failures ? "gamemenu test: FAIL" : "gamemenu test: PASS");
 	return failures != 0;

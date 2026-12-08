@@ -132,6 +132,21 @@ while :; do
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
 				/run/galla/input.cfg /etc/galla/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
 		fi
+		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. If the
+		# render fails there is simply no overlay, and galla-gamemenu then never opens a menu it could not show.
+		rm -rf /run/galla/gamemenu
+		gtitle="${rom##*/}"; gtitle="${gtitle%.*}"
+		if /usr/bin/galla-gamemenu --render /run/galla/gamemenu "$gtitle" 2>/run/galla/gamemenu-render.log; then
+			cat >>"$cfg" <<'GMEOF'
+input_overlay_enable = "true"
+input_overlay = "/run/galla/gamemenu/gamemenu.cfg"
+input_overlay_opacity = "1.000000"
+input_overlay_show_inputs = "0"
+input_overlay_hide_in_menu = "true"
+input_overlay_hide_when_gamepad_connected = "false"
+input_overlay_auto_scale = "false"
+GMEOF
+		fi
 		adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
 		[ -n "$adev" ] && echo "audio_device = \"$adev\"" >>"$cfg"
 		# Game volume from Settings > General (percent, 100 = unchanged): 0 mutes, anything else is a gain in dB.
