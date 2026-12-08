@@ -108,6 +108,10 @@ while :; do
 			0) echo 'audio_mute_enable = "true"' >>"$cfg" ;;
 			*) [ "$vol" -lt 100 ] && echo "audio_volume = \"$(awk -v p="$vol" "$DB_AWK")\"" >>"$cfg" ;;
 		esac
+		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
+		echo 'stdin_cmd_enable = "true"' >>"$cfg"
+		rm -f /run/galla/ra.cmd; mkfifo /run/galla/ra.cmd
+		echo "${vol:-100}" >/run/galla/ra.vol
 		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
 		# (checked in a subshell first so a typo in the file cannot take the session down)
 		[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
@@ -142,7 +146,7 @@ while :; do
 		for t in $tries; do
 			case "$t" in default|user) ov="GALLA_NOOP=1" ;; *) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;; esac
 			env "$ov" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
-				$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" >/run/galla/retroarch.log 2>&1 &
+				$NICE retroarch -v --config "$cfg" $extra -L "$core" "$rom" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
 			verdict=ok; i=0
 			while kill -0 "$ra" 2>/dev/null && [ $i -lt 40 ]; do        # up to ~10 s for video to come up
@@ -167,8 +171,9 @@ while :; do
 			break
 		done
 		perf_off
+		rm -f /run/galla/ra.cmd /run/galla/ra.vol
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
+		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 		dump_dmesg last
 	elif [ "$rc" != 0 ]; then
