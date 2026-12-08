@@ -1,5 +1,5 @@
 GALLA_UI_VERSION = 2.0
-GALLA_UI_SITE = $(BR2_EXTERNAL_GALLA_PATH)/package/galla-ui/src
+GALLA_UI_SITE = $(BR2_EXTERNAL_GALLA_PATH)/package/rgos/galla-ui/src
 GALLA_UI_SITE_METHOD = local
 GALLA_UI_DEPENDENCIES = sdl2 sdl2_image
 

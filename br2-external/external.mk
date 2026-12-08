@@ -1,6 +1,6 @@
-include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*.mk))
+include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk))
 
-# Shared recipe for libretro cores (package/galla-core-*). $(1) = makefile name (default Makefile). Defined here rather
+# Shared recipe for libretro cores (package/emulators/galla-core-*). $(1) = makefile name (default Makefile). Defined here rather
 # than in a package .mk because Buildroot names a package after the directory of
 # the .mk that calls generic-package, so such files must stay self-contained.
 define GALLA_LIBRETRO_BUILD
