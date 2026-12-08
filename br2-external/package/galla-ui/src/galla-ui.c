@@ -574,22 +574,37 @@ static void scan_input(void)
 {
 	for (int i = 0; i < nevfd; i++) close(evfd[i]);
 	nevfd = 0;
-	for (int n = 0; n < 32 && nevfd < 16; n++) {
-		char p[64];
+
+	/* Use one actual gamepad, not every input device. The old scan opened any
+	 * keyboard with Enter/arrows or a single face key; that let volume keys,
+	 * keyboards and unrelated devices contaminate the first-boot mapper. */
+	int bestfd = -1, bestscore = -1;
+	for (int n = 0; n < 32; n++) {
+		char p[64], name[128] = "";
 		unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1];
 		snprintf(p, sizeof(p), "/dev/input/event%d", n);
 		int fd = open(p, O_RDONLY | O_NONBLOCK);
 		if (fd < 0) continue;
 		memset(keys, 0, sizeof(keys));
-		if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
-		    !(test_bit(keys, BTN_SOUTH) || test_bit(keys, BTN_EAST) ||
-		      test_bit(keys, BTN_DPAD_UP) || test_bit(keys, BTN_DPAD_LEFT) ||
-		      test_bit(keys, KEY_LEFT) || test_bit(keys, KEY_ENTER))) {
+		if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0) {
 			close(fd);
 			continue;
 		}
-		evfd[nevfd++] = fd;
+		int score = 0;
+		for (int code = BTN_JOYSTICK; code <= KEY_MAX; code++)
+			if (test_bit(keys, code)) score++;
+		if (score < 4) { close(fd); continue; }
+
+		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+		/* The RG Rotate's UART-backed controller is the authoritative pad. */
+		if (!strcmp(name, "galla-serialpad")) score += 1000;
+		if (score > bestscore) {
+			if (bestfd >= 0) close(bestfd);
+			bestfd = fd;
+			bestscore = score;
+		} else close(fd);
 	}
+	if (bestfd >= 0) evfd[nevfd++] = bestfd;
 }
 
 /* Load ROMS:/galla/inputmap. Only a complete map of distinct codes counts; anything else leaves the defaults and map_ok = 0. */
@@ -599,11 +614,16 @@ static void input_map_load(void)
 	int n = read_lines(INPUTMAP_FILE, l, MAXL), got[M_COUNT];
 	for (int i = 0; i < M_COUNT; i++) got[i] = -1;
 	for (int i = 0; i < n; i++) {
-		char *eq = strchr(l[i], '=');
+		char *eq = strchr(l[i], '='), *end = NULL;
+		long value;
 		if (!eq) continue;
 		*eq = 0;
+		errno = 0;
+		value = strtol(eq + 1, &end, 10);
+		if (errno || end == eq + 1 || *end || value < 1 || value >= (long)sizeof(held))
+			return;
 		for (int k = 0; k < M_COUNT; k++)
-			if (!strcmp(l[i], MAP_KEY[k])) got[k] = atoi(eq + 1);
+			if (!strcmp(l[i], MAP_KEY[k])) got[k] = (int)value;
 	}
 	for (int i = 0; i < M_COUNT; i++) {
 		if (got[i] < 1 || got[i] >= (int)sizeof(held)) return;
@@ -625,6 +645,12 @@ static void input_map_save(void)
 /* one raw key press while the mapper is up: take it for the button being asked for, or say why not */
 static void mapper_press(int code)
 {
+	/* 764-767 are our synthetic ABS_HAT directions; all other mapped inputs
+	 * must be real Linux key codes. Never persist out-of-range event data. */
+	if (code < 1 || (code > KEY_MAX && (code < VK_HAT_LEFT || code > VK_HAT_DOWN))) {
+		snprintf(map_msg, sizeof(map_msg), "Unsupported input code");
+		return;
+	}
 	for (int i = 0; i < map_step; i++)
 		if (kmap[i] == code) { snprintf(map_msg, sizeof(map_msg), "Already used for %s", MAP_NAME[i]); return; }
 	kmap[map_step++] = code;
