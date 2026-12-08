@@ -997,6 +997,7 @@ static const struct { const char *name; int hue; float sat; } THEMES[] = {
 };
 #define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
 static int theme;
+static int dense;                       /* Settings > Customisation > List density: 0 Comfortable, 1 Compact */
 static int font_large;                  /* Settings > Customisation > Font size: 0 Normal, 1 Large */
 
 static Col tint(Col c)
@@ -1346,6 +1347,35 @@ static void fontsize_toggle(void)
 	FILE *f;
 	font_large = !font_large;
 	if ((f = fopen(FONT_FILE, "w"))) { fprintf(f, "%s\n", font_large ? "Large" : "Normal"); fclose(f); }
+}
+
+/* ------------------------------------------------------- list density */
+
+#define DENSITY_FILE GALLA_DIR "/density"
+
+static void density_load(void)
+{
+	char v[16];
+	dense = 0;
+	if (!read_file(DENSITY_FILE, v, sizeof(v))) {
+		v[strcspn(v, "\r\n")] = 0;
+		dense = !strcasecmp(v, "Compact");
+	}
+}
+
+static void density_toggle(void)
+{
+	FILE *f;
+	dense = !dense;
+	if ((f = fopen(DENSITY_FILE, "w"))) { fprintf(f, "%s\n", dense ? "Compact" : "Comfortable"); fclose(f); }
+}
+
+/* one Customisation row: 0 color scheme, 1 font size, 2 list density */
+static void custom_step(int which, int dir)
+{
+	if (which == 1) fontsize_toggle();
+	else if (which == 2) density_toggle();
+	else theme_step(dir);
 }
 
 /* ------------------------------------------------------- shared widgets */
@@ -2127,6 +2157,7 @@ static void build(void)
 		} else if (ctx == 1) {                       /* Customisation */
 			add_item("Color scheme", THEMES[theme].name, 0);
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
+			add_item("List density", dense ? "Compact" : "Comfortable", 2);
 		}
 		break;
 	case S_TZ: {
@@ -2272,8 +2303,9 @@ static void draw_main(float dt, Uint32 now)
 /* ---------------------------------------------------------- list screens */
 
 #define LIST_TOP   28
-#define ROW_H      (font_large ? 24 : 16)
-#define LIST_VIS   (font_large ? 7 : 11)
+/* row height by font size and density; the list area is 176 logical px tall, so rows per screen = 176 / ROW_H */
+#define ROW_H      (font_large ? (dense ? 19 : 24) : (dense ? 12 : 16))
+#define LIST_VIS   (176 / ROW_H)
 #define FSC        (font_large ? 2 : 1)     /* list text scale */
 #define LIST_X     MARGIN
 #define COVER      80                       /* cover art is pre-scaled to fit 80x80 */
@@ -2802,7 +2834,7 @@ static void settings_adjust(int dir)
 	FILE *f;
 	int v;
 	if (scr != S_CFGPAGE || ctx > 1 || !nitems) return;
-	if (ctx == 1) { if (items[sel].ref == 1) fontsize_toggle(); else theme_step(dir); build(); return; }
+	if (ctx == 1) { custom_step(items[sel].ref, dir); build(); return; }
 	switch (items[sel].ref) {
 	case 1: clock_toggle(); break;
 	case 2: battpct_toggle(); break;
@@ -2872,7 +2904,7 @@ static void handle_ok(int *quit)
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
 	case S_CFGPAGE:
 		if (ctx > 1 || !nitems) break;
-		if (ctx == 1) { if (items[sel].ref == 1) fontsize_toggle(); else theme_step(1); build(); }
+		if (ctx == 1) { custom_step(items[sel].ref, 1); build(); }
 		else if (items[sel].ref == 0) enter(S_TZ, 0);
 		else {
 			switch (items[sel].ref) {
@@ -3018,6 +3050,7 @@ static int ui_init(void)
 
 	theme_load();
 	fontsize_load();
+	density_load();
 	bake_font();
 	bake_icons();
 	bake_bg();
