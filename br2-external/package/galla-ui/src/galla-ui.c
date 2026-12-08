@@ -1188,11 +1188,9 @@ static int volume_pct = -1;                           /* -1 = not loaded yet */
 
 static int volume_get(void)
 {
-	if (volume_pct < 0) {
-		char v[16];
-		volume_pct = !read_file(VOLUME_FILE, v, sizeof(v)) ? atoi(v) : 100;
-		if (volume_pct < 0 || volume_pct > 100) volume_pct = 100;
-	}
+	char v[16];                                  /* re-read: the volume buttons change the file too */
+	if (!read_file(VOLUME_FILE, v, sizeof(v))) volume_pct = atoi(v);
+	if (volume_pct < 0 || volume_pct > 100) volume_pct = 100;
 	return volume_pct;
 }
 
@@ -2403,6 +2401,12 @@ int main(void)
 					sel = keep < nitems ? keep : (nitems ? nitems - 1 : 0);
 				}
 			}
+		}
+
+		if (scr == S_CFGPAGE && ctx == 0) {          /* show volume button presses straight away */
+			static int shown = -1;
+			int v = volume_get();
+			if (v != shown) { int keep = sel; shown = v; build(); sel = keep; }
 		}
 
 		if (sel != last_sel || scr != last_scr) {
