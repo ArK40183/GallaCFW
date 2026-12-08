@@ -792,17 +792,49 @@ static SDL_Texture *tex_font, *tex_bg, *tex_icon[ICON_COUNT];
 
 typedef struct { Uint8 r, g, b; } Col;
 
-/* palette: a handful of reds on near-black, one warm white */
-static const Col K_BLACK = { 8, 0, 3 };
-static const Col K_SHADE = { 24, 0, 6 };
-static const Col K_WHITE = { 255, 244, 244 };
-static const Col K_DIM   = { 216, 168, 172 };
-static const Col K_MUTE  = { 150, 84, 92 };
-static const Col K_RED   = { 232, 40, 52 };
-static const Col K_REDL  = { 255, 112, 120 };
-static const Col K_REDM  = { 150, 18, 32 };
-static const Col K_REDD  = { 74, 8, 18 };
-static const Col K_PANEL = { 44, 6, 14 };
+/* Color schemes. The art is authored in reds; every other scheme is made by
+ * turning the hue of those reds while keeping each color's brightness, so text
+ * stays as readable as in the original. The warm whites follow along. */
+static const struct { const char *name; int hue; float sat; } THEMES[] = {
+	{ "Crimson", 0, 1.f },      { "Orange", 28, 1.f },   { "Gold", 48, 1.f },
+	{ "Green", 135, .85f },     { "Teal", 182, .9f },    { "Blue", 223, .9f },
+	{ "Purple", 275, .85f },    { "Pink", 330, .85f },   { "Mono", 0, 0.f },
+};
+#define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
+static int theme;
+
+static Col tint(Col c)
+{
+	if (!theme) return c;                      /* Crimson: the original, untouched */
+	float r = c.r, g = c.g, b = c.b;
+	float hi = fmaxf(r, fmaxf(g, b)), lo = fminf(r, fminf(g, b)), d = hi - lo;
+	float h = d <= 0 ? 0 : hi == r ? 60 * (g - b) / d : hi == g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
+	float want = .299f * r + .587f * g + .114f * b, v[3];
+	h = fmodf(h + THEMES[theme].hue + 720, 360);
+	d *= THEMES[theme].sat;
+	for (int i = 0; i < 3; i++) {              /* HSV -> RGB */
+		float k = fmodf((i == 0 ? 5 : i == 1 ? 3 : 1) + h / 60, 6);
+		v[i] = hi - d * clampf(fminf(k, 4 - k), 0, 1);
+	}
+	float got = .299f * v[0] + .587f * v[1] + .114f * v[2];
+	for (int i = 0; i < 3; i++) {              /* match the original brightness */
+		if (got > want) v[i] *= want / got;
+		else if (got < 255) v[i] += (255 - v[i]) * (want - got) / (255 - got);
+	}
+	return (Col){ (Uint8)(v[0] + .5f), (Uint8)(v[1] + .5f), (Uint8)(v[2] + .5f) };
+}
+
+/* palette: a handful of accent shades on near-black, one off-white (filled in by apply_palette) */
+static Col K_BLACK, K_SHADE, K_WHITE, K_DIM, K_MUTE, K_RED, K_REDL, K_REDM, K_REDD, K_PANEL;
+
+static void apply_palette(void)
+{
+	K_BLACK = tint((Col){ 8, 0, 3 });     K_SHADE = tint((Col){ 24, 0, 6 });
+	K_WHITE = tint((Col){ 255, 244, 244 }); K_DIM = tint((Col){ 216, 168, 172 });
+	K_MUTE  = tint((Col){ 150, 84, 92 });  K_RED  = tint((Col){ 232, 40, 52 });
+	K_REDL  = tint((Col){ 255, 112, 120 }); K_REDM = tint((Col){ 150, 18, 32 });
+	K_REDD  = tint((Col){ 74, 8, 18 });    K_PANEL = tint((Col){ 44, 6, 14 });
+}
 
 static void rect_a(int x, int y, int w, int h, Col c, int a)
 {
@@ -970,7 +1002,7 @@ static int wrap_text(const char *s, int maxchars, int maxlines, char out[][64])
 
 static void bake_icons(void)
 {
-	static const Uint8 tone[4][3] = { { 0, 0, 0 }, { 255, 244, 244 }, { 255, 168, 176 }, { 110, 8, 18 } };
+	const Col tone[4] = { { 0, 0, 0 }, tint((Col){ 255, 244, 244 }), tint((Col){ 255, 168, 176 }), tint((Col){ 110, 8, 18 }) };
 	for (int i = 0; i < ICON_COUNT; i++) {
 		SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, 16, 16, 32, SDL_PIXELFORMAT_RGBA32);
 		if (!s) continue;
@@ -980,7 +1012,7 @@ static void bake_icons(void)
 				int v = (px_icon[i][y] >> (30 - 2 * x)) & 3;
 				Uint8 *p = (Uint8 *)s->pixels + y * s->pitch + x * 4;
 				if (!v) continue;
-				p[0] = tone[v][0]; p[1] = tone[v][1]; p[2] = tone[v][2]; p[3] = 255;
+				p[0] = tone[v].r; p[1] = tone[v].g; p[2] = tone[v].b; p[3] = 255;
 			}
 		tex_icon[i] = SDL_CreateTextureFromSurface(ren, s);
 		SDL_FreeSurface(s);
@@ -992,11 +1024,12 @@ static void draw_icon(int id, int x, int y, int sc, int dim)
 {
 	SDL_Rect d = { x, y, 16 * sc, 16 * sc };
 	if (!tex_icon[id]) return;
-	SDL_SetTextureColorMod(tex_icon[id], dim ? 200 : 255, dim ? 170 : 255, dim ? 175 : 255);
+	Col m = dim ? tint((Col){ 200, 170, 175 }) : (Col){ 255, 255, 255 };
+	SDL_SetTextureColorMod(tex_icon[id], m.r, m.g, m.b);
 	SDL_RenderCopy(ren, tex_icon[id], NULL, &d);
 }
 
-/* black-to-red diagonal gradient, ordered-dithered into a small palette */
+/* black-to-accent diagonal gradient, ordered-dithered into a small palette */
 static void bake_bg(void)
 {
 	static const Col ramp[6] = {
@@ -1011,7 +1044,7 @@ static void bake_bg(void)
 			float v = clampf(f, 0.f, 1.f) * 5.f;
 			int lv = (int)v;
 			if (lv < 5 && (v - lv) * 16.f > bayer[y & 3][x & 3] + 0.5f) lv++;
-			Col c = ramp[lv];
+			Col c = tint(ramp[lv]);
 			Uint8 *p = (Uint8 *)s->pixels + y * s->pitch + x * 4;
 			p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = 255;
 		}
@@ -1043,6 +1076,59 @@ static void draw_background(float dt, float t)
 		rect_a(x, (int)ember[i].y, ember[i].sz, ember[i].sz, i & 1 ? K_REDL : K_RED,
 		       ember[i].sz > 1 ? 110 : 80);
 	}
+}
+
+/* ------------------------------------------------------- color scheme */
+
+/* saved by name in ROMS:/galla/colorscheme; RGUI_FILE carries the same colors into RetroArch's menu */
+#define THEME_FILE GALLA_DIR "/colorscheme"
+#define RGUI_FILE  GALLA_DIR "/rgui-theme.cfg"
+
+static void theme_load(void)
+{
+	char v[32];
+	theme = 0;
+	if (!read_file(THEME_FILE, v, sizeof(v))) {
+		v[strcspn(v, "\r\n")] = 0;
+		for (int i = 0; i < NTHEME; i++)
+			if (!strcasecmp(v, THEMES[i].name)) theme = i;
+	}
+	apply_palette();
+}
+
+static void rgui_line(FILE *f, const char *key, int alpha, Col c)
+{
+	fprintf(f, "rgui_%s_color = \"0x%02X%02X%02X%02X\"\n", key, alpha, c.r, c.g, c.b);
+}
+
+/* Crimson leaves RetroArch's own menu colors alone, as before this setting existed */
+static void rgui_save(void)
+{
+	FILE *f;
+	if (!theme) { unlink(RGUI_FILE); return; }
+	if (!(f = fopen(RGUI_FILE, "w"))) return;
+	rgui_line(f, "entry_normal", 0xFF, K_DIM);
+	rgui_line(f, "entry_hover", 0xFF, K_WHITE);
+	rgui_line(f, "title", 0xFF, K_REDL);
+	rgui_line(f, "bg_dark", 0xC0, K_SHADE);
+	rgui_line(f, "bg_light", 0xC0, K_PANEL);
+	rgui_line(f, "border_dark", 0xC0, K_REDD);
+	rgui_line(f, "border_light", 0xC0, K_REDM);
+	fclose(f);
+}
+
+static void theme_step(int dir)
+{
+	FILE *f;
+	theme = (theme + dir + NTHEME) % NTHEME;
+	apply_palette();
+	if ((f = fopen(THEME_FILE, "w"))) { fprintf(f, "%s\n", THEMES[theme].name); fclose(f); }
+	rgui_save();
+	for (int i = 0; i < ICON_COUNT; i++)         /* icons and background have colors baked in */
+		if (tex_icon[i]) { SDL_DestroyTexture(tex_icon[i]); tex_icon[i] = NULL; }
+	if (tex_bg) { SDL_DestroyTexture(tex_bg); tex_bg = NULL; }
+	bake_icons();
+	bake_bg();
 }
 
 /* ------------------------------------------------------- shared widgets */
@@ -1774,6 +1860,8 @@ static void build(void)
 			add_item("Volume", volume_get() ? buf : "Muted", 6);
 			timeout_label(buf, sizeof(buf));
 			add_item("Screen timeout", buf, 7);
+		} else if (ctx == 1) {                       /* Customisation */
+			add_item("Color scheme", THEMES[theme].name, 0);
 		}
 		break;
 	case S_TZ: {
@@ -2102,7 +2190,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
-	switch (scr == S_CFGPAGE && ctx == 0 ? -1 : scr) {   /* -1: General Settings is a list, drawn by default: */
+	switch (scr == S_CFGPAGE && ctx <= 1 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
 	case S_MAIN: {
 		Hint h[] = { { "A", "Select" } };
 		draw_main(dt, now);
@@ -2145,7 +2233,8 @@ static void settings_adjust(int dir)
 {
 	FILE *f;
 	int v;
-	if (scr != S_CFGPAGE || ctx != 0 || !nitems) return;
+	if (scr != S_CFGPAGE || ctx > 1 || !nitems) return;
+	if (ctx == 1) { theme_step(dir); build(); return; }
 	switch (items[sel].ref) {
 	case 1: clock_toggle(); break;
 	case 2: battpct_toggle(); break;
@@ -2207,8 +2296,9 @@ static void handle_ok(int *quit)
 		break;
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
 	case S_CFGPAGE:
-		if (ctx != 0 || !nitems) break;
-		if (items[sel].ref == 0) enter(S_TZ, 0);
+		if (ctx > 1 || !nitems) break;
+		if (ctx == 1) { theme_step(1); build(); }
+		else if (items[sel].ref == 0) enter(S_TZ, 0);
 		else {
 			switch (items[sel].ref) {
 			case 1: clock_toggle(); break;
@@ -2351,6 +2441,7 @@ static int ui_init(void)
 	if (!ren) { fprintf(stderr, "galla-ui: renderer: %s\n", SDL_GetError()); return -1; }
 	SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 
+	theme_load();
 	bake_font();
 	bake_icons();
 	bake_bg();
@@ -2415,7 +2506,7 @@ int main(void)
 			} else {
 				if (act == A_UP && nitems) sel = sel > 0 ? sel - 1 : nitems - 1;
 				else if (act == A_DOWN && nitems) sel = sel + 1 < nitems ? sel + 1 : 0;
-				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx == 0) settings_adjust(act == A_RIGHT ? 1 : -1);
+				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx <= 1) settings_adjust(act == A_RIGHT ? 1 : -1);
 				else if (act == A_LEFT && nitems) sel = (int)fmaxf(0, sel - (LIST_VIS - 1));
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
