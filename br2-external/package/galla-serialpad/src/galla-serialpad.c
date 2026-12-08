@@ -6,6 +6,8 @@
  * (BTN_SOUTH 304 ... BTN_DPAD_RIGHT 547). Always registering all 17 keys keeps the joydev button numbers fixed at
  * 0-16, which is what retroarch.cfg's defaults and galla-input-cfg expect; galla-ui reads the same evdev codes.
  *
+ * The virtual pad only appears once a valid frame has been decoded, so a wrong layout never shadows a working pad.
+ *
  * The frame layout is described in a config file (see /etc/galla/serialpad.conf), not hardcoded, because it has to
  * match the pad's firmware. Use --dump on the device to see the raw bytes while pressing buttons.
  *
@@ -184,6 +186,17 @@ static int uinput_create(void)
 
 static unsigned pad_state;   /* bit i = PAD[i] held */
 
+/* The virtual pad is registered lazily, on the first frame that really decodes (sync bytes + checksum). Registering it at
+ * start-up meant a wrong/placeholder layout or a silent UART still left a dead "galla-serialpad" device that the launcher
+ * preferred over the board's real input device, so nothing responded. */
+static void ensure_pad(void)
+{
+	static int failed;
+	if (dry_run || dump_mode || ufd >= 0 || failed) return;
+	if (uinput_create() < 0) failed = 1;   /* already reported; don't retry on every frame */
+	else fprintf(stderr, "galla-serialpad: valid frame received, virtual pad registered\n");
+}
+
 static void apply(unsigned newstate)
 {
 	unsigned diff = newstate ^ pad_state;
@@ -192,9 +205,9 @@ static void apply(unsigned newstate)
 		if (!(diff & (1u << i))) continue;
 		int v = (newstate >> i) & 1;
 		if (dry_run) printf("%s %s\n", PAD[i].name, v ? "down" : "up");
-		else emit(EV_KEY, PAD[i].code, v);
+		else if (ufd >= 0) emit(EV_KEY, PAD[i].code, v);
 	}
-	if (dry_run) fflush(stdout); else emit(EV_SYN, SYN_REPORT, 0);
+	if (dry_run) fflush(stdout); else if (ufd >= 0) emit(EV_SYN, SYN_REPORT, 0);
 	pad_state = newstate;
 }
 
@@ -235,6 +248,7 @@ static void feed(const unsigned char *d, int n)
 		if (blen >= frame_len) {
 			if (frame_valid(buf)) {
 				unsigned st = decode(buf);
+				ensure_pad();
 				if (dump_mode) {
 					printf("| mask");
 					for (int i = 0; i < mask_len; i++) printf(" %02x", buf[mask_off + i]);
@@ -265,7 +279,6 @@ int main(int argc, char **argv)
 	}
 	if (!config_ok()) return 2;
 	signal(SIGTERM, on_sig); signal(SIGINT, on_sig);
-	if (!dump_mode && !dry_run && uinput_create() < 0) return 1;
 	fprintf(stderr, "galla-serialpad: %s @ %d baud, %d-byte frames\n", dev_path, baud, frame_len);
 
 	while (!quit) {
