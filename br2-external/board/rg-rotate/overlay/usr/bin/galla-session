@@ -54,6 +54,8 @@ perf_report() {
 	cat /run/galla/perf.txt 2>/dev/null
 	echo "== mesa drivers (GPU needs panfrost_dri.so plus a kmsro entry such as rockchip_dri.so)"; ls -l /usr/lib/dri 2>&1
 	echo "== sound card"; cat /proc/asound/cards 2>&1; cat /proc/asound/card0/pcm0p/info 2>&1
+	echo "== mixer"; amixer -c 0 contents 2>&1
+	echo "== game volume setting"; cat /mnt/ROMS/galla/volume 2>/dev/null || echo "not set (100%)"
 	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
 }
 
