@@ -1,0 +1,10 @@
+#!/bin/sh
+# Side volume buttons. Starts after the ROMS card is mounted (S30).
+case "$1" in
+  start)
+	mkdir -p /run/galla
+	/usr/bin/galla-volkeys >/run/galla/volkeys.log 2>&1 &
+	;;
+  stop) killall galla-volkeys 2>/dev/null ;;
+esac
+exit 0
