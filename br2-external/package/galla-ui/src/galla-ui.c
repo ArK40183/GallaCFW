@@ -570,15 +570,34 @@ static int test_bit(const unsigned long *arr, int bit)
 	return (arr[bit / (8 * sizeof(long))] >> (bit % (8 * sizeof(long)))) & 1;
 }
 
+static int ev_score;                                  /* score of the pad currently open (0 = none) */
+
+/* Rate an event device as a gamepad. Real pads (BTN_JOYSTICK and up: face buttons, shoulders, BTN_DPAD_*) score by key
+ * count. Boards whose buttons are plain gpio-keys with KEY_* codes (arrows, Enter, Esc...) still qualify, with a lower
+ * score, so a gamepad the kernel registers with keyboard codes is not ignored. Power/volume-only devices score 0. */
+static int pad_score(const unsigned long *keys, const char *name)
+{
+	int pad = 0, kbd = 0;
+	for (int code = BTN_JOYSTICK; code <= KEY_MAX; code++)
+		if (test_bit(keys, code)) pad++;
+	if (pad >= 4) return pad;
+	static const int arrows[] = { KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT };
+	for (unsigned i = 0; i < sizeof(arrows) / sizeof(*arrows); i++) if (test_bit(keys, arrows[i])) kbd++;
+	if (kbd >= 4 && (pad || test_bit(keys, KEY_ENTER) || test_bit(keys, KEY_ESC))) return 1 + pad + kbd;
+	(void)name;
+	return 0;
+}
+
 static void scan_input(void)
 {
 	for (int i = 0; i < nevfd; i++) close(evfd[i]);
 	nevfd = 0;
+	ev_score = 0;
 
-	/* Use one actual gamepad, not every input device. The old scan opened any
-	 * keyboard with Enter/arrows or a single face key; that let volume keys,
-	 * keyboards and unrelated devices contaminate the first-boot mapper. */
-	int bestfd = -1, bestscore = -1;
+	/* Use one actual gamepad, not every input device (volume keys, keyboards etc. would contaminate the first-boot
+	 * mapper). The virtual galla-serialpad only outranks a real pad once it is *live*: its daemon registers it only after
+	 * it has decoded a valid frame, so a wrong serial layout can no longer shadow a working kernel pad. */
+	int bestfd = -1, bestscore = 0;
 	for (int n = 0; n < 32; n++) {
 		char p[64], name[128] = "";
 		unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1];
@@ -590,13 +609,9 @@ static void scan_input(void)
 			close(fd);
 			continue;
 		}
-		int score = 0;
-		for (int code = BTN_JOYSTICK; code <= KEY_MAX; code++)
-			if (test_bit(keys, code)) score++;
-		if (score < 4) { close(fd); continue; }
-
 		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
-		/* The RG Rotate's UART-backed controller is the authoritative pad. */
+		int score = pad_score(keys, name);
+		if (score <= 0) { close(fd); continue; }
 		if (!strcmp(name, "galla-serialpad")) score += 1000;
 		if (score > bestscore) {
 			if (bestfd >= 0) close(bestfd);
@@ -604,7 +619,7 @@ static void scan_input(void)
 			bestscore = score;
 		} else close(fd);
 	}
-	if (bestfd >= 0) evfd[nevfd++] = bestfd;
+	if (bestfd >= 0) { evfd[nevfd++] = bestfd; ev_score = bestscore; }
 }
 
 /* Load ROMS:/galla/inputmap. Only a complete map of distinct codes counts; anything else leaves the defaults and map_ok = 0. */
@@ -731,7 +746,8 @@ static int poll_input(Uint32 now)
 {
 	struct input_event ev;
 	int act = A_NONE;
-	if (!nevfd && now - last_evscan > 2000) {
+	/* keep looking while no pad (or only a non-serial one) is open, so a pad that registers late is still picked up */
+	if ((!nevfd || ev_score < 1000) && now - last_evscan > 2000) {
 		last_evscan = now;
 		scan_input();
 	}
@@ -2135,6 +2151,7 @@ static void draw_mapper(void)
 	rect(bx, 164, bw, 6, K_PANEL);
 	rect(bx, 164, bw * map_step / M_COUNT, 6, K_RED);
 	text(map_msg, 1, K_REDL, LW / 2, 184, T_C, 255);
+	if (!nevfd) text("No gamepad detected (searching...)", 1, K_REDL, LW / 2, 204, T_C, 255);
 }
 
 /* ------------------------------------------------------------- dialogs */
