@@ -31,6 +31,19 @@ define GALLA_RETROARCH_STRIP_HOST_PATHS
 endef
 GALLA_RETROARCH_PRE_CONFIGURE_HOOKS += GALLA_RETROARCH_STRIP_HOST_PATHS
 
+# RetroArch only makes stdin non-blocking when built with networking (command_stdin_new calls socket_nonblock under
+# HAVE_NETWORKING), and this build is --disable-networking. read_stdin() is then a plain blocking read(), so with
+# stdin_cmd_enable the main thread sits in read() on the empty ra.cmd FIFO before video ever starts: no frame is ever
+# drawn and the game never launches (log stops at RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY, thread wchan
+# anon_pipe_read). Make fd 0 O_NONBLOCK unconditionally.
+define GALLA_RETROARCH_NONBLOCK_STDIN
+	sed -i -e '1i #include <fcntl.h>' \
+		-e 's#^   command_stdin_t \*stdincmd;$$#&\n   fcntl(0, F_SETFL, fcntl(0, F_GETFL, 0) | O_NONBLOCK);#' \
+		$(@D)/command.c
+	grep -q 'F_SETFL, fcntl(0' $(@D)/command.c
+endef
+GALLA_RETROARCH_PRE_CONFIGURE_HOOKS += GALLA_RETROARCH_NONBLOCK_STDIN
+
 define GALLA_RETROARCH_CONFIGURE_CMDS
 	cd $(@D) && $(TARGET_CONFIGURE_OPTS) \
 		$(GALLA_RETROARCH_PKG_CONFIG_ENV) \
