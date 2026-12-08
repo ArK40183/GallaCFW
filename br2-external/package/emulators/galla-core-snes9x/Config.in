@@ -1,0 +1,5 @@
+config BR2_PACKAGE_GALLA_CORE_SNES9X
+	bool "galla-core-snes9x"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Libretro Super Nintendo / Super Famicom core (snes9x).
