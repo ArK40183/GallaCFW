@@ -379,3 +379,15 @@ scripts/make-update.sh out/images update.tar 0.4      # optional; the version is
 
 GallaOS's own code (the launcher, splash/watchdog, session scripts, Buildroot packages and configuration in this
 repository) is released under the [MIT License](LICENSE).
+
+
+## ROM folders (no fixed layout)
+
+Drop games anywhere under `roms/` - in the root, in a folder, or in folders inside folders. The launcher scans
+every level. The system is guessed from a folder named after it (`gba`, `GBA`, ...) and otherwise from the file
+extension; files it cannot place (such as a `.zip` in the root) show up under **Unknown**.
+
+Open **Explore Content > Browse Folders** to walk the folders. Press **Select** on a game or folder to get its
+options: **Rename**, **System**, **Core** and **Reset**. A system or core set on a folder applies to everything
+inside it unless a deeper folder or the game has its own. Choices are saved by path in `ROMS:/galla/overrides`
+(tab-separated: path, name, system folder name, core file), so the ROM files are never touched.
