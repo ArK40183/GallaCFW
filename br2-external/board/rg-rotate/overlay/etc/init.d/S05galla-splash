@@ -1,5 +1,4 @@
 #!/bin/sh
-case "$1" in
-  start) /usr/bin/galla-display & ;;
-esac
+# The splash is started once, before rcS, by /etc/inittab.
+# Do not start a second writer against /dev/fb0 here.
 exit 0
