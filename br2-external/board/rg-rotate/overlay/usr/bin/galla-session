@@ -1,6 +1,10 @@
 #!/bin/sh
 export SDL_VIDEODRIVER=kmsdrm
 export HOME=/root
+# The launcher (galla-ui, SDL/KMSDRM -> GLES -> panfrost) needs linear buffers just like RetroArch does: the sprd display
+# controller cannot scan out Panfrost's tiled/AFBC layouts, which shows up as a sheared, woven, wrong-coloured picture.
+# Set it here, before the first galla-ui starts, not only before a game. ROMS:/galla/env.sh can still override it.
+export PAN_MESA_DEBUG="${PAN_MESA_DEBUG:-linear}"
 CORES_CONF=/etc/galla/cores.conf
 CORE_DIR=/usr/lib/libretro
 
@@ -121,6 +125,7 @@ gpu_fault() {
 
 while :; do
 	rm -f /run/galla/launch
+	[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
 	/usr/bin/galla-ui
 	rc=$?
 
