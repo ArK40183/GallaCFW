@@ -61,7 +61,7 @@ perf_report() {
 	echo "== sound card"; cat /proc/asound/cards 2>&1; cat /proc/asound/card0/pcm0p/info 2>&1
 	echo "== mixer"; amixer -c 0 contents 2>&1
 	echo "== game volume setting"; cat /mnt/ROMS/galla/volume 2>/dev/null || echo "not set (100%)"
-	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
+	echo "== panfrost layout: PAN_MESA_DEBUG=${PAN_MESA_DEBUG:-(unset)}"; echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
 }
 
 # Kernel ring buffer (driver probe errors, GPU/display/audio/MMC messages) saved where a PC can read it:
@@ -180,6 +180,11 @@ GMEOF
 		echo "${vol:-100}" >/run/galla/ra.vol
 		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
 		# (checked in a subshell first so a typo in the file cannot take the session down)
+		# Panfrost renders into 16x16-tiled (or AFBC) buffers by default. The sprd display controller scans buffers out as
+		# plain linear memory, so a tiled frame shows up as a sheared, woven, wrong-coloured picture while RetroArch itself
+		# runs fine. Force linear layouts. This is set before env.sh is read, so ROMS:/galla/env.sh can still override it
+		# (e.g. an empty PAN_MESA_DEBUG) when testing.
+		export PAN_MESA_DEBUG="${PAN_MESA_DEBUG:-linear}"
 		[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
 		perf_on
 		# Sample clocks mid-game (after load, before the user quits) so the log shows what the CPU/GPU really ran at.
