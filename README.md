@@ -24,7 +24,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 3. `S30galla-roms` finds the SD card (the disk whose GPT has a partition named `GALLA`). On first boot it creates and formats a `ROMS` partition (FAT32) and these folders:
    ```
    ROMS:/roms                      (your games, any layout)
-   ROMS:/artwork                   (cover art, same layout as roms/)
+   ROMS:/artwork                   (cover art: same layout as roms/, <rom name>.png)
    ROMS:/bios                      (BIOS / boot ROMs)
    ROMS:/galla/{saves,states,covers,apps}
    ```
@@ -112,7 +112,7 @@ Pixel-art, MustardOS-style frontend in red and black (SDL2 software renderer, dr
 
 Controls: D-pad moves, **A** selects/opens, **B** goes back (up one folder when browsing), **X** toggles favourite, **Select** opens the options menu for the highlighted game or folder. In the rename keyboard: A types, X deletes, Select toggles shift, Start saves, B cancels.
 
-Optional cover art: put it in `ROMS:/artwork/` using the same path as the ROM, with the extension changed to `.png` (or `.jpg`/`.jpeg`). For example `ROMS:/roms/gb/gigidy/mario.gb` gets `ROMS:/artwork/gb/gigidy/mario.png`. It is shown beside the selected game. The older flat `ROMS:/galla/covers/<rom file name without extension>.png` still works as a fallback; games without art get a generated card. Favourites, history, play counts, settings and overrides live in `ROMS:/galla/`.
+Optional cover art: put it in `ROMS:/artwork/` using the same path as the ROM, with `.png` (or `.jpg`/`.jpeg`) added after the full ROM file name, extension included. For example `ROMS:/roms/gb/gigidy/mario.gb` gets `ROMS:/artwork/gb/gigidy/mario.gb.png`. Because the ROM's own extension is kept, `mario.gb`, `mario.nes` and `mario.sfc` in the same folder can each have their own art. It is shown beside the selected game. The older flat `ROMS:/galla/covers/<rom file name without extension>.png` still works as a fallback; games without art get a generated card. Favourites, history, play counts, settings and overrides live in `ROMS:/galla/`.
 
 Font and icon art: edit `br2-external/package/rgos/galla-ui/tools/gen-pixel-assets.py`, then run it to rewrite `src/galla-pixel.h`.
 

@@ -78,7 +78,7 @@ int main(int argc, char **argv)
 	touch(ROMS_ROOT "/galla/apps/File Manager.sh", "");
 	touch(ROMS_ROOT "/galla/apps/WiFi Setup.sh", "");
 	make_cover("Sonic Pocket Adventure (World)");
-	make_cover_at(ROMS_ROOT "/artwork/gb/Super Mario Land (World).png");   /* mirrors roms/gb/Super Mario Land (World).gb */
+	make_cover_at(ROMS_ROOT "/artwork/gb/Super Mario Land (World).gb.png");   /* mirrors roms/gb/Super Mario Land (World).gb, extension kept */
 	make_cover("Pac-Man (World)");
 	snprintf(p, sizeof(p), "%s", ROMS_ROOT "/roms/ngpc/Pac-Man (World).ngc");
 	{
