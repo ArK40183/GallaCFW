@@ -1,0 +1,66 @@
+#!/bin/sh
+# Boot trace that does not depend on the screen: while the display is garbled there is no other way to tell whether
+# userspace is running at all. It finds the card's GALLA partition (the FAT32 one the kernel is booted from), and
+# writes galla-bootlog.txt there at ~2s, ~8s and ~20s after start: kernel log, command line, fb0 geometry, DRM state,
+# block devices and running processes. Read the file from a PC afterwards.
+#   file missing entirely  -> userspace never started (kernel hang/panic, or the SD card was never seen)
+#   file present           -> the OS is running and the dmesg inside says what the display/SD stack did
+# Everything runs in the background and every step is bounded, so it can never hold up the boot.
+MNT=/run/gallaboot
+
+partname() { sed -n "s/^PARTNAME=//p" "/sys/class/block/$1/uevent" 2>/dev/null; }
+
+find_part() {
+	for p in /sys/class/block/mmcblk*p[0-9]*; do
+		[ -e "$p/uevent" ] || continue
+		[ "$(partname "$(basename "$p")")" = GALLA ] && { basename "$p"; return 0; }
+	done
+	return 1
+}
+
+snapshot() {
+	{
+		echo "== galla-bootlog $1, up $(cut -d' ' -f1 /proc/uptime)s"
+		echo "== cmdline"; cat /proc/cmdline
+		echo "== block devices"; cat /proc/partitions
+		echo "== fb0"
+		for f in name bits_per_pixel stride virtual_size modes; do
+			[ -r /sys/class/graphics/fb0/$f ] && echo "$f: $(cat /sys/class/graphics/fb0/$f 2>&1)"
+		done
+		[ -e /dev/fb0 ] || echo "no /dev/fb0"
+		echo "== dri"; ls -l /dev/dri 2>&1
+		for c in /sys/class/drm/card*-*; do
+			[ -e "$c/status" ] && echo "$(basename "$c") status=$(cat "$c/status") enabled=$(cat "$c/enabled" 2>/dev/null) $(head -1 "$c/modes" 2>/dev/null)"
+		done
+		mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+		for d in /sys/kernel/debug/dri/[0-9]*; do [ -d "$d" ] && { echo "== $d/state"; cat "$d/state" 2>&1; }; done
+		echo "== processes"; ps 2>&1 | head -40
+		echo "== galla status"; cat /run/galla/status 2>&1
+		echo "== dmesg"; dmesg 2>&1 | tail -n 600
+	} >"$MNT/galla-bootlog.txt" 2>&1
+	sync
+}
+
+run() {
+	mkdir -p "$MNT"
+	part=""
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		part="$(find_part)" && break
+		sleep 1
+	done
+	if [ -z "$part" ]; then
+		# no card seen: leave no trace on any disk, there is nowhere safe to write
+		exit 0
+	fi
+	[ -b "/dev/$part" ] || mknod "/dev/$part" b "$(cut -d: -f1 "/sys/class/block/$part/dev")" "$(cut -d: -f2 "/sys/class/block/$part/dev")" 2>/dev/null
+	mount -t vfat -o sync,noatime "/dev/$part" "$MNT" 2>/dev/null || exit 0
+	snapshot early
+	sleep 6; snapshot t+8s
+	sleep 12; snapshot t+20s
+	umount "$MNT" 2>/dev/null
+}
+
+case "$1" in
+	run) run ;;
+esac
+exit 0
