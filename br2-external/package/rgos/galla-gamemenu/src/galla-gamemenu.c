@@ -532,7 +532,12 @@ static void menu_pick(void)
 {
 	switch (g.sel) {
 	case IT_RESTART:
-		ra_send("RESET\n");
+		/* RESET can briefly tear down/reinitialize the core.  Sending PAUSE_TOGGLE
+		 * immediately can land while RetroArch is processing the reset and be lost,
+		 * leaving the newly-reset game paused.  Let the reset complete, then close
+		 * the overlay and explicitly restore the unpaused state. */
+		if (ra_send("RESET\n")) break;
+		usleep(250000);
 		menu_close();
 		break;
 	case IT_QUIT:
