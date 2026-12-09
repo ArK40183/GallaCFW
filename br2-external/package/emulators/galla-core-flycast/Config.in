@@ -1,6 +1,0 @@
-config BR2_PACKAGE_GALLA_CORE_FLYCAST
-	bool "Flycast (Dreamcast, Libretro Buildbot binary)"
-	depends on BR2_aarch64
-	help
-	  Sega Dreamcast emulator core downloaded as a precompiled Linux AArch64
-	  binary from the Libretro Buildbot. It is not compiled from source.
