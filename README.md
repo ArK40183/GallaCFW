@@ -10,7 +10,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Fast boot:** the whole OS runs from RAM (initramfs inside the kernel `Image`); the boot logo shows as soon as the display driver is up.
 - **Zero-setup SD card:** first boot creates a FAT32 `ROMS` partition in the free space. Disks without a `GALLA` partition are never touched, so the internal eMMC is safe.
 - **Drop-in ROMs:** put games anywhere under `roms/`, at any depth. No fixed system folders ([ROMs](#roms)).
-- **20 systems out of the box, including Dreamcast (Flycast, downloaded as a precompiled Linux AArch64 binary from the Libretro Buildbot):** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, Sega Dreamcast ([Cores](#cores)).
+- **19 systems out of the box:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
 - **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
@@ -56,11 +56,10 @@ Libretro cores are in `br2-external/package/emulators/galla-core-<name>/`, liste
 | Game Boy Advance | `.gba` | `mgba_libretro.so` | `galla-core-mgba` |
 | Mega Drive, Master System, Game Gear, SG-1000, Sega CD | `.md` `.gen` `.smd` `.bin` `.sms` `.gg` `.sg` `.cue` `.chd` `.iso` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 | WonderSwan / Color | `.ws` `.pc2` `.wsc` | `mednafen_wswan_libretro.so` | `galla-core-wswan` |
-| Dreamcast | `.cdi` `.gdi` `.chd` `.cue` `.m3u` | `flycast_libretro.so` | precompiled Linux AArch64 binary downloaded from the Libretro Buildbot; no source compilation. The Buildbot binary is not guaranteed to support this image’s OpenGL ES-only RetroArch setup, so verify core loading on-device. Optional BIOS files: `dc_boot.bin` and `dc_flash.bin` in `bios/`. |
 
 `board/rg-rotate/overlay/etc/galla/cores.conf` is the single map the launcher and `galla-session` read, one system per line:
 `system folder name | menu name | tag | core | extensions`. The folder name is what the launcher matches against folders in a path.
-To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`, set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`. Flycast is the exception: its package downloads and installs the official precompiled Buildbot archive and does not build the core from source.
+To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`, set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
 
 The Core choice in the options menu lists every core named in `cores.conf`, whatever the system.
 The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk`; bump it to update the core.
