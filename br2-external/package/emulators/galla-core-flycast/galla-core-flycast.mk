@@ -9,10 +9,13 @@ GALLA_CORE_FLYCAST_SITE_METHOD = git
 GALLA_CORE_FLYCAST_LICENSE = GPL-2.0+
 GALLA_CORE_FLYCAST_DEPENDENCIES = libgles libegl
 
+# core/rec-ARM64/ngen_arm64.S is assembled with CC_AS, which defaults to the bare "as": that is the host assembler, and it
+# cannot take the gcc-style flags in ASFLAGS ("as: invalid option -- 'T'"). Use the cross compiler, which also runs the
+# preprocessor the .S file needs.
 define GALLA_CORE_FLYCAST_BUILD_CMDS
 	$(TARGET_MAKE_ENV) \
 		CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)" \
-		$(MAKE) -C $(@D) -f Makefile platform=arm64 CC="$(TARGET_CC)" CXX="$(TARGET_CXX)"
+		$(MAKE) -C $(@D) -f Makefile platform=arm64 CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" CC_AS="$(TARGET_CC)"
 endef
 
 define GALLA_CORE_FLYCAST_INSTALL_TARGET_CMDS
