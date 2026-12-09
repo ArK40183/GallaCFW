@@ -12,8 +12,9 @@
  *   - quit             QUIT (galla-session then goes back to the launcher)
  *   - the panel        a RetroArch image overlay (/run/galla/gamemenu/gamemenu.cfg) with 1 + NITEMS screens:
  *                      0 = nothing, 1.. = the panel with that item highlighted. The only overlay command RetroArch
- *                      offers is OVERLAY_NEXT (step to the next screen, wrapping), so this keeps track of which
- *                      screen is showing and steps forward as many times as needed.
+ *                      offers is OVERLAY_NEXT (step to the next screen, wrapping). Screens are ordered in reverse
+ *                      selection order (Quit, Restart, Resume) so UP moves forward directly instead of crossing
+ *                      the hidden screen and briefly making the menu disappear.
  *
  * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
  * (gradient background and embers, header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
@@ -393,7 +394,8 @@ static int render_overlay(const char *dir, const char *title)
 	if (!(f = fopen(tmp, "w"))) return -1;
 	fprintf(f, "overlays = %d\n\n", OVERLAYS);
 	for (int i = 0; i < OVERLAYS; i++) {
-		const char *n = i ? ITEMS[i - 1].file : "hidden";
+		/* Keep the hidden screen at zero, then order visible screens Quit -> Restart -> Resume. */
+		const char *n = i ? ITEMS[NITEMS - i].file : "hidden";
 		fprintf(f, "overlay%d_overlay = \"%s.png\"\noverlay%d_name = \"%s\"\noverlay%d_full_screen = true\noverlay%d_descs = 0\n\n",
 			i, n, i, n, i, i);
 	}
@@ -497,12 +499,17 @@ static int set_paused(int want)
 	return 0;
 }
 
+static int overlay_for_selection(int selected)
+{
+	return NITEMS - selected;
+}
+
 static void menu_open(void)
 {
 	if (!overlay_ready() || set_paused(1)) return;
 	g.sel = IT_RESUME;
 	g.open = 1;
-	overlay_to(1 + g.sel);
+	overlay_to(overlay_for_selection(g.sel));
 }
 
 static void menu_close(void)
@@ -518,7 +525,7 @@ static void menu_move(int dir)
 
 	if (sel < 0 || sel >= NITEMS) return;   /* no wrap: going past the ends would flash the empty screen */
 	g.sel = sel;
-	overlay_to(1 + g.sel);
+	overlay_to(overlay_for_selection(g.sel));
 }
 
 static void menu_pick(void)

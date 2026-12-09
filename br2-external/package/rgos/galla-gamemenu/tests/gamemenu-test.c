@@ -32,24 +32,24 @@ static void tap(int code) { on_key(code, 1); on_key(code, 0); }
 
 int main(void)
 {
-	/* Menu tap: pause, then overlay screen 1 (Resume highlighted) */
+	/* Menu tap: pause, then advance to screen 3 (Resume; screens are ordered Quit/Restart/Resume). */
 	tap(BTN_MODE);
-	expect("open", "PAUSE_TOGGLE OVERLAY_NEXT ");
-	if (!g.open || g.sel != IT_RESUME || g.shown != 1 || !g.paused) { puts("FAIL open state"); failures++; }
+	expect("open", "PAUSE_TOGGLE OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	if (!g.open || g.sel != IT_RESUME || g.shown != 3 || !g.paused) { puts("FAIL open state"); failures++; }
 
-	tap(BTN_DPAD_DOWN);  expect("down to restart", "OVERLAY_NEXT ");
-	tap(BTN_DPAD_DOWN);  expect("down to quit", "OVERLAY_NEXT ");
+	tap(BTN_DPAD_DOWN);  expect("down to restart", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_DPAD_DOWN);  expect("down to quit", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
 	tap(BTN_DPAD_DOWN);  expect("down at the end does nothing", "");
-	tap(BTN_DPAD_UP);    expect("up to restart: 3 steps round the ring", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
-	tap(BTN_DPAD_UP);    expect("up to resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_DPAD_UP);    expect("up to restart: one step, no hidden-screen flash", "OVERLAY_NEXT ");
+	tap(BTN_DPAD_UP);    expect("up to resume: one step", "OVERLAY_NEXT ");
 	tap(BTN_DPAD_UP);    expect("up at the top does nothing", "");
 
-	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT PAUSE_TOGGLE ");
 	if (g.open || g.paused || g.shown != 0) { puts("FAIL closed state"); failures++; }
 
 	/* open, Resume via A */
 	tap(BTN_MODE); sent[0] = 0;
-	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Restart: RESET then close */
 	tap(BTN_MODE); tap(BTN_DPAD_DOWN); sent[0] = 0;
@@ -61,7 +61,7 @@ int main(void)
 
 	/* RetroArch gone, new one started: state resets */
 	fake_pid = 2000;
-	tap(BTN_MODE);       expect("fresh game opens normally", "PAUSE_TOGGLE OVERLAY_NEXT ");
+	tap(BTN_MODE);       expect("fresh game opens normally", "PAUSE_TOGGLE OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
 	fake_pid = 3000;
 	if (g.open) { /* state belongs to pid 2000 until the next event */ }
 	tap(BTN_DPAD_DOWN);  expect("menu state dropped with the old game", "");
@@ -75,8 +75,8 @@ int main(void)
 	/* Menu+A pauses in RetroArch itself; the next Menu tap must then not toggle pause a second time */
 	on_key(BTN_MODE, 1); on_key(BTN_EAST, 1); on_key(BTN_EAST, 0); on_key(BTN_MODE, 0);
 	expect("Menu+A passes through", "");
-	tap(BTN_MODE);       expect("open while already paused: only the overlay", "OVERLAY_NEXT ");
-	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_MODE);       expect("open while already paused: only the overlay", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Menu+A while our menu is up must keep the game paused behind it */
 	tap(BTN_MODE); sent[0] = 0;
