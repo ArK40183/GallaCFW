@@ -1,0 +1,4 @@
+config BR2_PACKAGE_GALLA_CORE_FAKE08
+	bool "galla-core-fake08"
+	help
+	  PICO-8-compatible FAKE-08 libretro core (.p8 and .png cartridges).
