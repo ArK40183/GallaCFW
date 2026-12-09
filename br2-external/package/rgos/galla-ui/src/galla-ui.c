@@ -832,7 +832,14 @@ static void scan_input(void)
 			bestscore = score;
 		} else close(fd);
 	}
-	if (bestfd >= 0) { evfd[nevfd++] = bestfd; ev_score = bestscore; }
+	if (bestfd >= 0) {
+		unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1];
+		evfd[nevfd++] = bestfd; ev_score = bestscore;
+		memset(keys, 0, sizeof(keys));
+		if (ioctl(bestfd, EVIOCGKEY(sizeof(keys)), keys) >= 0)      /* what is really down right now (not what we last heard) */
+			for (int c = 1; c < 764; c++) held[c] = test_bit(keys, c) ? 1 : 0;
+		if (rep_dir != A_NONE && !held[rep_code]) rep_dir = A_NONE;
+	}
 }
 
 /* Load ROMS:/galla/inputmap. Only a complete map of distinct codes counts; anything else leaves the defaults and map_ok = 0. */
@@ -954,9 +961,29 @@ static void hat_event(int is_y, int value, Uint32 now, int *act)
 	if (nv > 0) key_event(pos, 1, now, act);
 }
 
+/* A release event can get lost (the kernel drops events when the launcher is busy and the queue overflows: SYN_DROPPED),
+ * which left the button "held" and the d-pad auto-repeating until it was pressed again. So compare held[] with the
+ * device's real key state and let go of anything it says is up. Releases only: a press we missed is not replayed. */
+static void sync_keys(Uint32 now, int *act)
+{
+	for (int i = 0; i < nevfd; i++) {
+		unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1];
+		struct input_absinfo ai;
+		memset(keys, 0, sizeof(keys));
+		if (ioctl(evfd[i], EVIOCGKEY(sizeof(keys)), keys) >= 0)
+			for (int c = 1; c < 764; c++)
+				if (held[c] && !test_bit(keys, c)) key_event(c, 0, now, act);
+		if (hat_x && ioctl(evfd[i], EVIOCGABS(ABS_HAT0X), &ai) >= 0 && ai.value == 0) hat_event(0, 0, now, act);
+		if (hat_y && ioctl(evfd[i], EVIOCGABS(ABS_HAT0Y), &ai) >= 0 && ai.value == 0) hat_event(1, 0, now, act);
+	}
+	if (rep_dir != A_NONE && !held[rep_code]) rep_dir = A_NONE;
+}
+
 /* returns one action per call; d-pad directions auto-repeat */
 static int poll_input(Uint32 now)
 {
+	static Uint32 last_sync;
+	int dropped = 0;
 	struct input_event ev;
 	int act = A_NONE;
 	/* keep looking while no pad (or only a non-serial one) is open, so a pad that registers late is still picked up */
@@ -971,11 +998,16 @@ static int poll_input(Uint32 now)
 				hat_event(ev.code == ABS_HAT0Y, ev.value, now, &act);
 				continue;
 			}
+			if (ev.type == EV_SYN && ev.code == SYN_DROPPED) { dropped = 1; continue; }
 			if (ev.type != EV_KEY || ev.code >= 764) continue;
 			if (ev.value == 2) continue;
 			key_event(ev.code, ev.value, now, &act);
 		}
 		if (r < 0 && errno == ENODEV) { close(evfd[i]); evfd[i] = evfd[--nevfd]; i--; }
+	}
+	if (dropped || now - last_sync >= 150) {          /* cheap: one ioctl per pad */
+		last_sync = now;
+		sync_keys(now, &act);
 	}
 	if (act == A_NONE && rep_dir != A_NONE && now >= rep_next) {
 		act = rep_dir;

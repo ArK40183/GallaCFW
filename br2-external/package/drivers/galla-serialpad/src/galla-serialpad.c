@@ -28,6 +28,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define NKEYS 17
@@ -49,6 +50,8 @@ static int nsync = 2;
 static int frame_len = 6;
 static int mask_off = 2, mask_len = 2;
 static int invert;
+static int release_ms;                /* 0 = off. >0: no valid frame for this long releases every button (for pads that stream frames) */
+static long last_frame_ms;
 static enum { CK_NONE, CK_SUM8, CK_XOR8 } checksum = CK_NONE;
 static int bit_key[MAXBITS];          /* bit number -> index into PAD, -1 = unused */
 static int dump_mode, dry_run;
@@ -108,6 +111,7 @@ static void load_config(const char *path)
 		else if (!strcmp(p, "mask_offset")) mask_off = atoi(eq);
 		else if (!strcmp(p, "mask_bytes")) mask_len = atoi(eq);
 		else if (!strcmp(p, "invert")) invert = atoi(eq);
+		else if (!strcmp(p, "release_ms")) release_ms = atoi(eq);
 		else if (!strcmp(p, "checksum"))
 			checksum = !strcmp(eq, "sum8") ? CK_SUM8 : !strcmp(eq, "xor8") ? CK_XOR8 : CK_NONE;
 		else if (!strcmp(p, "map_reset")) for (int i = 0; i < MAXBITS; i++) bit_key[i] = -1;
@@ -230,6 +234,13 @@ static int frame_valid(const unsigned char *fr)
 	return c == fr[frame_len - 1];
 }
 
+static long now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
 static unsigned char buf[MAXFRAME * 2];
 static int blen;
 
@@ -256,6 +267,7 @@ static void feed(const unsigned char *d, int n)
 					fflush(stdout);
 				}
 				apply(st);
+				last_frame_ms = now_ms();
 				blen -= frame_len;
 				memmove(buf, buf + frame_len, blen);
 			} else {
@@ -291,7 +303,8 @@ int main(int argc, char **argv)
 			blen = 0;
 		}
 		p.fd = fd; p.events = POLLIN;
-		if (poll(&p, 1, 1000) < 0 && errno != EINTR) { close(fd); fd = -1; continue; }
+		if (poll(&p, 1, release_ms > 0 && pad_state ? release_ms : 1000) < 0 && errno != EINTR) { close(fd); fd = -1; continue; }
+		if (release_ms > 0 && pad_state && now_ms() - last_frame_ms >= release_ms) apply(0);   /* frames stopped: nothing is held */
 		if (!(p.revents & (POLLIN | POLLERR | POLLHUP))) continue;
 		n = read(fd, tmp, sizeof(tmp));
 		if (n > 0) feed(tmp, (int)n);
