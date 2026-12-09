@@ -1,1 +1,8 @@
 .vs/
+/buildroot/
+/buildroot-*.tar.xz
+/out/
+/dl/
+/.ccache/
+/artifacts/
+/uboot.img

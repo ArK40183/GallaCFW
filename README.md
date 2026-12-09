@@ -134,15 +134,36 @@ Push to `main`, open a PR, or run **Actions > Build GallaOS** (enter a GallaOS v
 
 Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`. Builds are stamped `<version>-<date>-<commit>` into `/etc/galla-release`.
 
-Local build:
+Native Linux / WSL build (Ubuntu or Debian recommended):
 
 ```bash
-wget https://buildroot.org/downloads/buildroot-2025.02.12.tar.xz && tar xf buildroot-*.tar.xz
-make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external galla_defconfig
-make -C buildroot-2025.02.12 O=$PWD/out BR2_EXTERNAL=$PWD/br2-external
-UBOOT_IMG=/path/to/uboot_dhtb.img scripts/make-sdcard.sh out/images galla-sdcard.img
-scripts/make-update.sh out/images update.tar 0.4      # optional; version required
+sudo apt-get update
+sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
+  libncurses-dev cpio unzip rsync file wget curl git python3 perl \
+  mtools dosfstools fdisk device-tree-compiler
+
+# From the repository root; the first build downloads Buildroot and can take
+# a while. Subsequent builds reuse ./dl, ./out and the compiler cache.
+GALLA_VERSION=0.4 JOBS="$(nproc)" ./build.sh
 ```
+
+`build.sh` follows the same Buildroot configuration, kernel repository/ref,
+release stamping, checks and artifact assembly as the GitHub Actions workflow.
+It downloads the default RG Rotate DHTB U-Boot automatically. To use a local
+image or override build inputs:
+
+```bash
+UBOOT_IMG=/path/to/uboot_dhtb.img GALLA_VERSION=0.5 ./build.sh
+KERNEL_REPO=https://example.com/linux.git KERNEL_REF=my-branch ./build.sh
+./build.sh --help
+```
+
+The finished files are written to `artifacts/` (`galla-sdcard.img.gz`,
+`update.tar`, kernel, DTB, initramfs and `SHA256SUMS`). The build requires
+several GB of free disk space; allow substantially more for Buildroot downloads,
+intermediate objects and the compiler cache. WSL2 is supported; build inside
+the Linux filesystem (for example `~/src/GallaOS`), not under `/mnt/c`, for
+better filesystem performance. Do not run the build with `sudo`.
 
 ## Boot it
 
