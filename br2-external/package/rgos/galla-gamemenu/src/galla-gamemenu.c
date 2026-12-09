@@ -72,6 +72,8 @@ static struct {
 	int menu_down;   /* Menu button currently held */
 	int chord;       /* another button was pressed while Menu was held */
 	int armed;       /* A/Start/B pressed while the menu was up: it acts on release (see on_key) */
+	int dpad_held[2]; /* Up/Down physical state, including presses made before the menu opens */
+	int dpad_blocked[2]; /* Ignore repeats from a direction already held when the menu opened */
 } g;
 
 
@@ -660,6 +662,10 @@ static void menu_open(void)
 	g.sel = IT_RESUME;
 	g.open = 1;
 	g.armed = 0;
+	/* A direction held during gameplay must not start scrolling just because the menu
+	 * appeared while its kernel key-repeat events were still arriving. Require release
+	 * and a fresh press before that direction can navigate the new menu. */
+	for (int i = 0; i < 2; i++) g.dpad_blocked[i] = g.dpad_held[i];
 	/* The overlay must be on the hidden screen here. If an earlier close was cut short it can be on a slide-out frame;
 	 * step on round to hidden first (those screens are blank or nearly so) instead of opening on a half-slid panel. */
 	if (g.shown >= MENU_SCREENS && overlay_to(0)) {
@@ -742,9 +748,19 @@ static void on_key(int code, int value)
 	 * releases, so they can never fall through to the armed-button action below
 	 * (which is reserved for A/Start/B) and accidentally dismiss the menu. */
 	if (is_dpad_code(code)) {
-		if (g.open && !g.menu_down && value != 0) {
-			if (code == BTN_DPAD_UP) menu_move(-1);
-			else if (code == BTN_DPAD_DOWN) menu_move(1);
+		int axis = (code == BTN_DPAD_UP || code == BTN_DPAD_DOWN) ?
+		           (code == BTN_DPAD_UP ? 0 : 1) : -1;
+		if (axis >= 0) {
+			if (value == 0) {
+				g.dpad_held[axis] = 0;
+				g.dpad_blocked[axis] = 0;
+			} else {
+				if (value == 1) g.dpad_held[axis] = 1;
+				if (g.open && !g.menu_down && !g.dpad_blocked[axis]) {
+					if (code == BTN_DPAD_UP) menu_move(-1);
+					else menu_move(1);
+				}
+			}
 		}
 		return;
 	}

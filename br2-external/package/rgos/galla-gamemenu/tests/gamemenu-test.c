@@ -32,12 +32,17 @@ static void tap(int code) { on_key(code, 1); on_key(code, 0); }
 
 int main(void)
 {
-	/* Menu tap: pause, then advance to screen 3 (Resume; screens are ordered Quit/Restart/Resume). */
+	/* A D-pad direction already held during gameplay must not auto-scroll the menu
+	 * when its repeat events arrive after the Menu button opens it. */
+	on_key(BTN_DPAD_DOWN, 1);
 	tap(BTN_MODE);
-	expect("open", "PAUSE_TOGGLE OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
-	if (!g.open || g.sel != IT_RESUME || g.shown != 3 || !g.paused) { puts("FAIL open state"); failures++; }
+	expect("open while down is held", "PAUSE_TOGGLE OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	on_key(BTN_DPAD_DOWN, 2);
+	expect("held gameplay direction does not auto-scroll on open", "");
+	if (!g.open || g.sel != IT_RESUME || g.shown != 3 || !g.paused) { puts("FAIL held direction changed initial selection"); failures++; }
+	on_key(BTN_DPAD_DOWN, 0);
 
-	tap(BTN_DPAD_DOWN);  expect("down to restart", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_DPAD_DOWN);  expect("fresh down press navigates after release", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
 	tap(BTN_DPAD_DOWN);  expect("down to quit", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
 	tap(BTN_DPAD_DOWN);  expect("down at the end does nothing", "");
 	tap(BTN_DPAD_UP);    expect("up to restart: one step, no hidden-screen flash", "OVERLAY_NEXT ");
