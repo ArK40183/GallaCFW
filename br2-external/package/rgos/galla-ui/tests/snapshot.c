@@ -116,6 +116,12 @@ int main(int argc, char **argv)
 	scr = S_MAIN; sp = 0; enter(S_CREDITS, 0); snap("credits", 12);
 	scr = S_MAIN; sp = 0; enter(S_THIRD, 0); snap("third", 12);
 	scr = S_MAIN; sp = 0; enter(S_CONFIG, 0); sel = 3; snap("config", 12);
+	sel = 7; snap("config_check_for_updates", 12);
+	update_dialog = 2; update_choice = 0; update_prerelease = 1;
+	snprintf(update_version, sizeof(update_version), "1.2.3-beta1");
+	snprintf(update_title, sizeof(update_title), "GallaOS 1.2.3-beta1");
+	snap("update_available_prerelease", 12); update_dialog = 0;
+	update_dialog = 3; snap("update_none", 12); update_dialog = 0;
 	scr = S_CONFIG; enter(S_CFGPAGE, 3); snap("cfgpage", 12);
 	snprintf(wst, sizeof(wst), "connected"); snprintf(wssid, sizeof(wssid), "HomeNet"); snprintf(wip, sizeof(wip), "192.168.1.42");
 	scr = S_CONFIG; sp = 1; enter(S_CFGPAGE, 2); snap("wifi_page", 12);

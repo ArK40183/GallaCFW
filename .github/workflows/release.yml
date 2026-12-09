@@ -179,6 +179,7 @@ jobs:
           # Shown in the launcher and logged by the on-device updater: <version>-<date>-<commit>
           stamp="${GALLA_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           echo "$stamp" | tee br2-external/board/rg-rotate/overlay/etc/galla-release
+          printf '%s\n' "$GALLA_VERSION" > br2-external/board/rg-rotate/overlay/etc/galla-version
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
 
       - name: Build

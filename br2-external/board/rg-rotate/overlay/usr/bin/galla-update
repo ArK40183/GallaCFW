@@ -1,0 +1,93 @@
+#!/bin/sh
+# Interactive GitHub release checker/downloader for GallaOS.
+# A downloaded update.tar is applied by S35galla-update on the next boot.
+set -eu
+REPO='NarcejaLmao/GallaCFW'
+RUN=/run/galla
+INFO=$RUN/update-info
+STATUS=$RUN/update-status
+ROMS=/mnt/ROMS
+mkdir -p "$RUN"
+status() { printf '%s\n' "$1" > "$STATUS"; }
+
+version_newer() {
+    # Compare semantic versions without depending on sort -V (BusyBox builds).
+    awk -v a="$1" -v b="$2" 'function parse(v, n,p, i,k) {
+        sub(/^v/, "", v); sub(/\+.*/, "", v);
+        n=split(v,p,"-"); split(p[1], core, /\./);
+        for(i=1;i<=4;i++) nums[i]=(i in core && core[i] ~ /^[0-9]+$/) ? core[i]+0 : 0;
+        pre=(n>1 ? p[2] : ""); return n;
+    }
+    BEGIN {
+        parse(a); for(i=1;i<=4;i++) aa[i]=nums[i]; apre=pre;
+        parse(b); for(i=1;i<=4;i++) bb[i]=nums[i]; bpre=pre;
+        for(i=1;i<=4;i++) if(bb[i]!=aa[i]) exit(aa[i]>bb[i]?0:1);
+        if(apre==bpre) exit 1;
+        if(apre=="" && bpre!="") exit 0;  # remote stable is newer than installed prerelease
+        if(apre!="" && bpre=="") exit 1;  # remote prerelease is older than installed stable
+        exit(apre>bpre?0:1);
+    }'
+}
+
+check_updates() {
+    status checking
+    current=$(cat /etc/galla-version 2>/dev/null || true)
+    [ -n "$current" ] || current=$(sed -E 's/-[0-9]{8}-[0-9a-fA-F]{7}$//' /etc/galla-release 2>/dev/null || echo 0.0.0)
+    json="$RUN/releases.json"
+    if ! curl -fsSL --connect-timeout 12 --max-time 30 \
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+        "https://api.github.com/repos/$REPO/releases?per_page=30" -o "$json"; then
+        rm -f "$json"; status error; return 1
+    fi
+    # Include prereleases, skip drafts and releases without the updater asset.
+    if ! row=$(jq -r '[.[] | select(.draft == false) | select(any(.assets[]?; .name == "update.tar"))][0] |
+        if . == null then empty else [.tag_name, (.name // ("GallaOS " + .tag_name)), (.prerelease|tostring), ([.assets[] | select(.name == "update.tar")][0].browser_download_url)] | @tsv end' "$json"); then
+        rm -f "$json"; status error; return 1
+    fi
+    rm -f "$json"
+    [ -n "$row" ] || { status error; return 1; }
+    IFS="$(printf '\t')" read -r tag title pre url <<EOFROW
+$row
+EOFROW
+    remote=$(printf '%s' "$title" | sed -E 's/^GallaOS[[:space:]]+//; s/^v//')
+    case "$remote" in *[!0-9A-Za-z.+-]*|'') remote=$(printf '%s' "$tag" | sed 's/^v//') ;; esac
+    if version_newer "$remote" "$current"; then
+        printf '%s\t%s\t%s\t%s\n' "$remote" "$title" "$pre" "$url" > "$INFO"
+        status available
+    else
+        rm -f "$INFO"; status none
+    fi
+}
+
+download_update() {
+    [ -s "$INFO" ] || { status failed; return 1; }
+    IFS="$(printf '\t')" read -r version title pre url < "$INFO"
+    case "$url" in https://*) ;; *) status failed; return 1 ;; esac
+    mountpoint -q "$ROMS" || { status failed; return 1; }
+    mkdir -p "$ROMS/update"
+    tmp="$ROMS/update/.update.tar.download"
+    status downloading
+    rm -f "$tmp"
+    if ! curl -fL --retry 2 --connect-timeout 15 --max-time 1800 "$url" -o "$tmp"; then
+        rm -f "$tmp"; status failed; return 1
+    fi
+    # Validate the exact boot updater payload before making it eligible for installation.
+    if ! tar -tf "$tmp" >/dev/null 2>&1 || \
+       ! tar -tf "$tmp" | grep -qx 'Image' || \
+       ! tar -tf "$tmp" | grep -qx 'ums512-rg-rotate.dtb' || \
+       ! tar -tf "$tmp" | grep -qx 'VERSION' || \
+       ! tar -tf "$tmp" | grep -qx 'SHA256SUMS'; then
+        rm -f "$tmp"; status failed; return 1
+    fi
+    mv -f "$tmp" "$ROMS/update/update.tar"
+    sync
+    status ready
+    sleep 2
+    reboot -f
+}
+
+case "${1:-check}" in
+    check) check_updates ;;
+    install) download_update ;;
+    *) exit 2 ;;
+esac

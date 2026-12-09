@@ -20,6 +20,8 @@ typedef struct { Uint8 major, minor, patch; } SDL_version;
 typedef struct { Uint32 type; } SDL_Event;
 
 #define SDL_INIT_VIDEO 1
+#define SDL_INIT_TIMER 2
+#define SDL_INIT_EVENTS 4
 #define SDL_WINDOW_FULLSCREEN_DESKTOP 1
 #define SDL_WINDOW_OPENGL 2
 #define SDL_RENDERER_SOFTWARE 1
@@ -30,6 +32,9 @@ typedef struct { Uint32 type; } SDL_Event;
 #define SDL_TRUE 1
 #define SDL_BLENDMODE_BLEND 1
 #define SDL_PIXELFORMAT_RGBA32 1
+#define SDL_PIXELFORMAT_ARGB8888 2
+#define SDL_PIXELFORMAT_ABGR8888 3
+#define SDL_TEXTUREACCESS_STREAMING 1
 #define SDL_QUIT 0x100
 
 /* test controls */
@@ -52,10 +57,14 @@ int SDL_SetRenderDrawBlendMode(SDL_Renderer *r, int m);
 SDL_Surface *SDL_CreateRGBSurfaceWithFormat(Uint32 fl, int w, int h, int d, Uint32 fmt);
 SDL_Surface *SDL_ConvertSurfaceFormat(SDL_Surface *s, Uint32 fmt, Uint32 fl);
 void SDL_FreeSurface(SDL_Surface *s);
+int SDL_LockSurface(SDL_Surface *s); void SDL_UnlockSurface(SDL_Surface *s);
 int SDL_FillRect(SDL_Surface *s, const SDL_Rect *r, Uint32 c);
 int SDL_SoftStretch(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, const SDL_Rect *dr);
 int SDL_SoftStretchLinear(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, const SDL_Rect *dr);
 SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s);
+SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, Uint32 fmt, int access, int w, int h);
+SDL_Renderer *SDL_CreateSoftwareRenderer(SDL_Surface *s);
+int SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *r, const void *pixels, int pitch);
 void SDL_DestroyTexture(SDL_Texture *t);
 int SDL_SetTextureBlendMode(SDL_Texture *t, int m);
 int SDL_SetTextureColorMod(SDL_Texture *t, Uint8 r, Uint8 g, Uint8 b);

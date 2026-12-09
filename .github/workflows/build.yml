@@ -134,6 +134,7 @@ jobs:
         run: |
           # shown in the launcher and logged by the on-device updater: <version>-<date>-<commit>
           echo "${GALLA_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}" | tee br2-external/board/rg-rotate/overlay/etc/galla-release
+          printf '%s\n' "$GALLA_VERSION" > br2-external/board/rg-rotate/overlay/etc/galla-version
 
       - name: Build
         id: build

@@ -1953,6 +1953,9 @@ static float scroll_pos, main_zoom[8];
 static struct { int scr, ctx, sel; } stk[10];
 static int sp;
 static int confirm;            /* 0 none, 1 reboot, 2 shutdown */
+static int update_dialog, update_choice;
+static char update_version[48], update_title[80];
+static int update_prerelease;
 static Uint32 sel_since;       /* when the selection last changed (drives the title marquee) */
 static int sel_plays;          /* plays of the selected game */
 static char main_desc[8][48];
@@ -2527,6 +2530,7 @@ static void build(void)
 	}
 	case S_CONFIG:
 		for (int i = 0; i < 7; i++) add_item(CONFIG_LABEL[i], "", i);
+		add_item("Check for updates", "", 7);
 		break;
 	case S_CFGPAGE:
 		if (ctx == 0) {                              /* General Settings */
@@ -2949,6 +2953,79 @@ static void draw_notice(void)
 	draw_hints(h, 1, (LW - hints_w(h, 1)) / 2, y + dh - 22);
 }
 
+static void draw_update_dialog(void)
+{
+	const int dw = 194, dh = 122;
+	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 2;
+	rect_a(0, 0, LW, LH, K_BLACK, 180);
+	pshadow(x, y, dw, dh, 170);
+	pbox(x, y, dw, dh, K_REDD, K_WHITE);
+	rect(x + 3, y + 3, dw - 6, 1, K_REDM);
+	if (update_dialog == 1) {
+		text("Check for updates", 1, K_WHITE, LW / 2, y + 16, T_C | T_BOLD, 255);
+		text("Checking GitHub for updates...", 1, K_DIM, LW / 2, y + 58, T_C, 255);
+	} else if (update_dialog == 2) {
+		char header[64];
+		snprintf(header, sizeof(header), "GallaOS %.23s", update_version);
+		text(header, 1, K_WHITE, LW / 2, y + 9, T_C | T_BOLD, 255);
+		if (update_prerelease) text("Pre-release", 1, K_REDL, LW / 2, y + 24, T_C | T_BOLD, 255);
+		text("A new update for GallaOS", 1, K_DIM, LW / 2, y + 42, T_C, 255);
+		text("is now available!", 1, K_DIM, LW / 2, y + 54, T_C, 255);
+		text("Would you like to update", 1, K_WHITE, LW / 2, y + 72, T_C, 255);
+		text("GallaOS?", 1, K_WHITE, LW / 2, y + 84, T_C, 255);
+		int by = y + 100, bw = 54;
+		pbox(x + 37, by, bw, 16, update_choice == 0 ? K_REDM : K_PANEL, K_WHITE);
+		pbox(x + 103, by, bw, 16, update_choice == 1 ? K_REDM : K_PANEL, K_WHITE);
+		text("Yes", 1, K_WHITE, x + 37 + bw / 2, by + 4, T_C | (update_choice == 0 ? T_BOLD : 0), 255);
+		text("No", 1, K_WHITE, x + 103 + bw / 2, by + 4, T_C | (update_choice == 1 ? T_BOLD : 0), 255);
+	} else if (update_dialog == 3) {
+		text("GallaOS is up to date", 1, K_WHITE, LW / 2, y + 25, T_C | T_BOLD, 255);
+		text("No newer version was found.", 1, K_DIM, LW / 2, y + 62, T_C, 255);
+		text("Press A to close", 1, K_WHITE, LW / 2, y + 91, T_C, 255);
+	} else if (update_dialog == 4) {
+		text("Update GallaOS", 2, K_WHITE, LW / 2, y + 20, T_C | T_BOLD, 255);
+		text("Downloading update...", 1, K_DIM, LW / 2, y + 58, T_C, 255);
+		text("The device will reboot automatically.", 1, K_WHITE, LW / 2, y + 82, T_C, 255);
+	} else {
+		text("Update check failed", 1, K_WHITE, LW / 2, y + 22, T_C | T_BOLD, 255);
+		text("Check your Wi-Fi connection", 1, K_DIM, LW / 2, y + 57, T_C, 255);
+		text("and try again.", 1, K_DIM, LW / 2, y + 70, T_C, 255);
+		text("Press A to close", 1, K_WHITE, LW / 2, y + 94, T_C, 255);
+	}
+}
+
+static void update_start_check(void)
+{
+	update_dialog = 1; update_choice = 0;
+	update_version[0] = update_title[0] = 0; update_prerelease = 0;
+	unlink("/run/galla/update-status"); unlink("/run/galla/update-info");
+	(void)!system("/usr/bin/galla-update check >/dev/null 2>&1 &");
+}
+
+static void update_poll(void)
+{
+	char status[32] = "";
+	FILE *f = fopen("/run/galla/update-status", "r");
+	if (!f) return;
+	if (fgets(status, sizeof(status), f)) status[strcspn(status, "\r\n")] = 0;
+	fclose(f);
+	if (!strcmp(status, "available") && update_dialog == 1) {
+		char pre[8], url[512];
+		f = fopen("/run/galla/update-info", "r");
+		int parsed = 0;
+		if (f) {
+			parsed = fscanf(f, "%47[^\t]\t%79[^\t]\t%7[^\t]\t%511s", update_version, update_title, pre, url);
+			if (parsed == 4) update_prerelease = !strcmp(pre, "true");
+			fclose(f);
+			(void)url;
+		}
+		update_dialog = parsed == 4 ? 2 : 5;
+	} else if (!strcmp(status, "none") && update_dialog == 1) update_dialog = 3;
+	else if (!strcmp(status, "error") && update_dialog == 1) update_dialog = 5;
+	else if (!strcmp(status, "downloading") && update_dialog == 2) update_dialog = 4;
+	else if (!strcmp(status, "failed") && update_dialog == 4) update_dialog = 5;
+}
+
 static void draw_busy(void)
 {
 	const int dw = 168, dh = 56;
@@ -3306,6 +3383,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	if (pw_kb) draw_keyboard();
 	if (wpid) draw_busy();
 	if (notice[0][0]) draw_notice();
+	if (update_dialog) draw_update_dialog();
 	if (fade > 0.f) rect_a(0, 0, LW, LH, K_BLACK, (int)(clampf(fade, 0, 1) * 255));
 }
 
@@ -3386,7 +3464,7 @@ static void handle_ok(int *quit)
 		if (INFO_TARGET[items[sel].ref] < 0) { *quit = 2; break; }   /* reload frontend */
 		enter(INFO_TARGET[items[sel].ref], 0);
 		break;
-	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
+	case S_CONFIG: if (nitems) { if (items[sel].ref == 7) update_start_check(); else enter(S_CFGPAGE, items[sel].ref); } break;
 	case S_WIFI:
 		if (!nitems) break;
 		wifi_pick(items[sel].ref);
@@ -3594,6 +3672,16 @@ int main(void)
 			}
 			if (mapping) {
 				/* mapper owns the input until every button is set */
+			} else if (update_dialog) {
+				if (update_dialog == 2) {
+					if (act == A_LEFT || act == A_RIGHT || act == A_UP || act == A_DOWN) update_choice = !update_choice;
+					else if (act == A_BACK) update_dialog = 0;
+					else if (act == A_OK) {
+						if (update_choice == 1) update_dialog = 0;
+						else { update_dialog = 4; (void)!system("/usr/bin/galla-update install >/dev/null 2>&1 &"); }
+					}
+				} else if ((update_dialog == 3 || update_dialog == 5) && (act == A_OK || act == A_BACK)) update_dialog = 0;
+				else if ((update_dialog == 1 || update_dialog == 4) && act == A_BACK && update_dialog == 1) update_dialog = 0;
 			} else if (notice[0][0]) {
 				if (act == A_OK || act == A_BACK) notice[0][0] = 0;
 			} else if (wpid) {
@@ -3638,6 +3726,7 @@ int main(void)
 		}
 
 		wifi_reap();
+		if (update_dialog) update_poll();
 		if (scr == S_CFGPAGE && ctx == 2 && !wpid && now >= wst_next) {   /* keep the Wi-Fi status current */
 			char o[sizeof(wst) + sizeof(wssid) + sizeof(wip)];
 			snprintf(o, sizeof(o), "%s|%s|%s", wst, wssid, wip);

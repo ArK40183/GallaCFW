@@ -39,6 +39,8 @@ SDL_Surface *SDL_ConvertSurfaceFormat(SDL_Surface *s, Uint32 fmt, Uint32 fl)
 	(void)fl; memcpy(d->pixels, s->pixels, s->w * s->h * 4); return d;
 }
 void SDL_FreeSurface(SDL_Surface *s) { if (s) { free(s->pixels); free(s); } }
+int SDL_LockSurface(SDL_Surface *s) { (void)s; return 0; }
+void SDL_UnlockSurface(SDL_Surface *s) { (void)s; }
 int SDL_FillRect(SDL_Surface *s, const SDL_Rect *r, Uint32 c) { (void)r; memset(s->pixels, c, s->w * s->h * 4); return 0; }
 int SDL_SoftStretch(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, const SDL_Rect *dr)
 {
@@ -68,6 +70,11 @@ SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s)
 	t->cr = t->cg = t->cb = t->ca = 255;
 	return t;
 }
+SDL_Texture *SDL_CreateTexture(SDL_Renderer *r, Uint32 fmt, int access, int w, int h)
+{ (void)r; (void)fmt; (void)access; SDL_Texture *t = calloc(1, sizeof(*t)); t->w=w; t->h=h; t->rgba=calloc((size_t)w*h, 4); t->cr=t->cg=t->cb=t->ca=255; return t; }
+SDL_Renderer *SDL_CreateSoftwareRenderer(SDL_Surface *s) { (void)s; return calloc(1, sizeof(SDL_Renderer)); }
+int SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *r, const void *pixels, int pitch)
+{ (void)r; if (t && pixels) memcpy(t->rgba, pixels, (size_t)pitch*t->h); return 0; }
 void SDL_DestroyTexture(SDL_Texture *t) { if (t) { free(t->rgba); free(t); } }
 int SDL_SetTextureBlendMode(SDL_Texture *t, int m) { (void)t;(void)m; return 0; }
 int SDL_SetTextureColorMod(SDL_Texture *t, Uint8 r, Uint8 g, Uint8 b) { t->cr = r; t->cg = g; t->cb = b; return 0; }
