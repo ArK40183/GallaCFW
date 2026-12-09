@@ -85,6 +85,46 @@ int main(void)
 	if (!g.paused || !g.open) { puts("FAIL menu+A with menu open"); failures++; }
 	tap(BTN_SOUTH); sent[0] = 0;
 
+	/* A, Start and B act on RELEASE, so the game never sees the press that resumed it */
+	tap(BTN_MODE); sent[0] = 0;
+	on_key(BTN_SOUTH, 1);
+	expect("B press alone does nothing yet", "");
+	if (!g.open || !g.paused) { puts("FAIL B acted on press"); failures++; }
+	on_key(BTN_SOUTH, 0);
+	expect("B release resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_MODE); sent[0] = 0;
+	on_key(BTN_EAST, 0);
+	expect("a button already held when the menu opened does nothing on release", "");
+	if (!g.open) { puts("FAIL stale release closed the menu"); failures++; }
+	on_key(BTN_START, 1); on_key(BTN_MODE, 1); on_key(BTN_MODE, 0);   /* Menu tap closes while Start is armed */
+	sent[0] = 0;
+	on_key(BTN_START, 0);
+	expect("armed key is dropped when the menu closes another way", "");
+
+	/* holding the D-pad scrolls (no wrap); other held keys do not repeat */
+	tap(BTN_MODE); sent[0] = 0;
+	on_key(BTN_DPAD_DOWN, 1); sent[0] = 0;
+	on_key(BTN_DPAD_DOWN, 2);  expect("repeat moves down", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	on_key(BTN_DPAD_DOWN, 2);  expect("repeat stops at the end", "");
+	on_key(BTN_EAST, 2);       expect("A does not repeat", "");
+	on_key(BTN_DPAD_DOWN, 0);
+	tap(BTN_MODE); sent[0] = 0;
+
+	/* titles: file-name tags are dropped, UTF-8 is decoded */
+	{
+		char t[64];
+		clean_title("Super Mario Land (World) [!]", t, sizeof(t));
+		if (strcmp(t, "Super Mario Land")) { printf("FAIL clean_title: [%s]\n", t); failures++; }
+		clean_title("Tetris_Attack_(USA)", t, sizeof(t));
+		if (strcmp(t, "Tetris Attack")) { printf("FAIL clean_title underscores: [%s]\n", t); failures++; }
+		clean_title("(Hack)", t, sizeof(t));
+		if (strcmp(t, "(Hack)")) { printf("FAIL clean_title keeps a name that is all tags: [%s]\n", t); failures++; }
+		if (text_len("Pok\xc3\xa9mon") != 7) { puts("FAIL utf8 length"); failures++; }
+		if (glyph_of(0xe9) != 'e' - 32) { puts("FAIL accent folding"); failures++; }
+		fit_text("Pok\xc3\xa9mon Pok\xc3\xa9mon Pok\xc3\xa9mon", 1, 60, t, sizeof(t));
+		if (text_w(t, 1, 0) > 60) { printf("FAIL fit_text too wide: [%s]\n", t); failures++; }
+	}
+
 	/* D-pad and A do nothing while the menu is closed */
 	tap(BTN_DPAD_DOWN); tap(BTN_EAST); tap(BTN_SOUTH);
 	expect("buttons ignored with menu closed", "");
@@ -107,7 +147,7 @@ int main(void)
 		char dir[] = "/tmp/gamemenu-test-XXXXXX", path[300], line[200];
 		FILE *f;
 		int n = 0;
-		if (!mkdtemp(dir) || render_overlay(dir, "A VERY LONG GAME TITLE THAT MUST BE CLIPPED")) { puts("FAIL render"); failures++; }
+		if (!mkdtemp(dir) || render_overlay(dir, "A VERY LONG GAME TITLE (USA) THAT MUST BE CLIPPED Pok\xc3\xa9mon")) { puts("FAIL render"); failures++; }
 		else {
 			snprintf(path, sizeof(path), "%s/gamemenu.cfg", dir);
 			if ((f = fopen(path, "r"))) { if (fgets(line, sizeof(line), f)) sscanf(line, "overlays = %d", &n); fclose(f); }

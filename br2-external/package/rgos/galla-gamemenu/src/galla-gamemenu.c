@@ -38,6 +38,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -69,6 +70,7 @@ static struct {
 	int paused;      /* RetroArch is paused (by us or by the Menu+A hotkey) */
 	int menu_down;   /* Menu button currently held */
 	int chord;       /* another button was pressed while Menu was held */
+	int armed;       /* A/Start/B pressed while the menu was up: it acts on release (see on_key) */
 } g;
 
 
@@ -180,9 +182,49 @@ static void pshadow(int x, int y, int w, int h, int a) { rect_a(x + 2, y + 2, w,
 
 enum { T_L = 0, T_C = 1, T_R = 2, T_BOLD = 4, T_FLAT = 8 };
 
+/* Titles are UTF-8 file names: decode them like the launcher does, folding accented Latin-1 letters to plain ones, so
+ * "Pokémon" is not drawn as "Pok??mon". */
+static int utf8_next(const char **pp)
+{
+	const unsigned char *p = (const unsigned char *)*pp;
+	int c = *p, n, cp;
+
+	if (c < 0x80) { *pp += 1; return c; }
+	if ((c & 0xE0) == 0xC0) { n = 1; cp = c & 0x1F; }
+	else if ((c & 0xF0) == 0xE0) { n = 2; cp = c & 0x0F; }
+	else if ((c & 0xF8) == 0xF0) { n = 3; cp = c & 0x07; }
+	else { *pp += 1; return '?'; }
+	for (int i = 1; i <= n; i++) {
+		if ((p[i] & 0xC0) != 0x80) { *pp += i; return '?'; }
+		cp = (cp << 6) | (p[i] & 0x3F);
+	}
+	*pp += n + 1;
+	return cp;
+}
+
+static int glyph_of(int cp)
+{
+	static const char fold[] =
+		"AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYTs"
+		"aaaaaaaceeeeiiii" "dnooooo/ouuuuyty";
+
+	if (cp >= 0xC0 && cp <= 0xFF) cp = fold[cp - 0xC0];
+	if (cp >= 32 && cp < 127) return cp - 32;
+	return '?' - 32;
+}
+
+static int text_len(const char *s)
+{
+	int n = 0;
+
+	while (*s) { utf8_next(&s); n++; }
+	return n;
+}
+
 static int text_w(const char *s, int sc, int fl)
 {
-	int n = (int)strlen(s);
+	int n = text_len(s);
+
 	return n ? n * (PXF_ADV + ((fl & T_BOLD) ? 1 : 0)) * sc - sc : 0;
 }
 
@@ -195,11 +237,11 @@ static void glyph(int gi, int x, int y, int sc, Rgb c, int a)
 
 static void run(const char *s, int sc, Rgb c, int x, int y, int bold, int a)
 {
-	for (; *s; s++) {
-		int gi = (unsigned char)*s - 32;
-		if (gi < 0 || gi >= GLYPH_STAR) gi = '?' - 32;
+	while (*s) {
+		int gi = glyph_of(utf8_next(&s));
+
 		glyph(gi, x, y, sc, c, a);
-		if (bold) glyph(gi, x + sc, y, sc, c, a);
+		if (bold && !PXF_NOSMEAR(gi)) glyph(gi, x + sc, y, sc, c, a);   /* the smear would fill the gaps in m and w */
 		x += (PXF_ADV + (bold ? 1 : 0)) * sc;
 	}
 }
@@ -207,9 +249,10 @@ static void run(const char *s, int sc, Rgb c, int x, int y, int bold, int a)
 /* y is the top of the capitals; drawn with GallaUI's 1-logical-pixel shadow */
 static void text(const char *s, int sc, Rgb c, int x, int y, int fl)
 {
-	int w = text_w(s, sc, fl);
+	int w;
 
 	if (!s || !*s) return;
+	w = text_w(s, sc, fl);
 	if (fl & T_R) x -= w; else if (fl & T_C) x -= w / 2;
 	if (!(fl & T_FLAT)) run(s, sc, K_SHADE, x + sc, y + sc, fl & T_BOLD, 255 * 7 / 10);
 	run(s, sc, c, x, y, fl & T_BOLD, 255);
@@ -217,13 +260,32 @@ static void text(const char *s, int sc, Rgb c, int x, int y, int fl)
 
 static void fit_text(const char *s, int sc, int maxw, char *out, size_t n)
 {
+	const char *p = s;
 	int keep;
 
 	snprintf(out, n, "%s", s);
 	if (text_w(out, sc, 0) <= maxw) return;
 	keep = (maxw + sc) / (PXF_ADV * sc) - 3;
 	if (keep < 1) keep = 1;
-	snprintf(out, n, "%.*s...", keep < 56 ? keep : 56, s);
+	for (int i = 0; i < keep && *p; i++) utf8_next(&p);
+	snprintf(out, n, "%.*s...", (int)(p - s), s);
+}
+
+/* "Super Mario Land (World) [!]" -> "Super Mario Land": the same name the launcher shows */
+static void clean_title(const char *stem, char *out, size_t n)
+{
+	size_t j = 0;
+	int depth = 0;
+
+	for (const char *p = stem; *p && j + 1 < n; p++) {
+		if (*p == '(' || *p == '[') { depth++; continue; }
+		if (*p == ')' || *p == ']') { if (depth) depth--; continue; }
+		if (depth) continue;
+		out[j++] = (*p == '_') ? ' ' : *p;
+	}
+	out[j] = 0;
+	while (j > 0 && (out[j - 1] == ' ' || out[j - 1] == '\t')) out[--j] = 0;
+	if (!j) snprintf(out, n, "%s", stem);
 }
 
 typedef struct { const char *glyph, *label; } Hint;
@@ -252,8 +314,9 @@ static void draw_header(const char *title)
 	rect(0, 19, PANEL_W, 1, K_REDM);
 	rect(0, 20, PANEL_W, 1, K_BLACK);
 	if (title && *title) {
-		char buf[64];
-		fit_text(title, 1, PANEL_W - 2 * MARGIN, buf, sizeof(buf));
+		char name[128], buf[64];
+		clean_title(title, name, sizeof(name));
+		fit_text(name, 1, PANEL_W - 2 * MARGIN, buf, sizeof(buf));
 		text(buf, 1, K_DIM, PANEL_W / 2, 27, T_C);
 	}
 }
@@ -558,6 +621,7 @@ static void menu_open(void)
 	if (!overlay_ready() || set_paused(1)) return;
 	g.sel = IT_RESUME;
 	g.open = 1;
+	g.armed = 0;
 	overlay_to_menu(overlay_for_selection(g.sel));
 }
 
@@ -565,14 +629,15 @@ static void menu_close(void)
 {
 	/* Step through pre-rendered frames so the panel slides completely off the left edge
 	 * instead of vanishing. The final OVERLAY_NEXT lands on the hidden screen. */
-	/* Route to the Resume screen immediately before exit frame 1 in cfg order. */
-	if (overlay_to(3)) return;
+	/* Route to the Resume screen, which comes right before exit frame 1 in cfg order. */
+	if (overlay_to(overlay_for_selection(IT_RESUME))) return;
 	for (int i = 0; i < EXIT_FRAMES + 1; i++) {
 		if (ra_send("OVERLAY_NEXT\n")) break;
 		g.shown = (g.shown + 1) % OVERLAYS;
 	}
 	set_paused(0);
 	g.open = 0;
+	g.armed = 0;
 }
 
 static void menu_move(int dir)
@@ -598,6 +663,7 @@ static void menu_pick(void)
 		break;
 	case IT_QUIT:
 		g.open = 0;
+		g.armed = 0;
 		ra_send("QUIT\n");
 		break;
 	default:
@@ -605,11 +671,23 @@ static void menu_pick(void)
 	}
 }
 
-/* A key event from the pad. value: 1 press, 0 release. */
+/* A key event from the pad. value: 1 press, 0 release, 2 auto-repeat.
+ *
+ * The pad is not grabbed, so RetroArch sees every button too. Picking on the press would unpause the game while the
+ * button is still down, and the game would take that A/B/Start as its own input (Mario jumps when you hit Resume).
+ * So A, Start and B only arm on press and act on release; the D-pad acts at once, since the game is paused. */
 static void on_key(int code, int value)
 {
-	if (value == 2 || !game_sync()) {
-		if (!g.pid) g.menu_down = g.chord = 0;
+	if (!game_sync()) {
+		if (!g.pid) g.menu_down = g.chord = g.armed = 0;
+		return;
+	}
+
+	if (value == 2) {                        /* holding the D-pad scrolls; nothing else repeats */
+		if (g.open && !g.menu_down) {
+			if (code == BTN_DPAD_UP) menu_move(-1);
+			else if (code == BTN_DPAD_DOWN) menu_move(1);
+		}
 		return;
 	}
 
@@ -622,7 +700,14 @@ static void on_key(int code, int value)
 		return;
 	}
 
-	if (!value) return;
+	if (!value) {
+		if (g.open && g.armed == code) {
+			g.armed = 0;
+			if (code == BTN_SOUTH) menu_close();
+			else menu_pick();
+		}
+		return;
+	}
 
 	if (g.menu_down) {                       /* RetroArch hotkey: Menu + button */
 		g.chord = 1;
@@ -638,8 +723,8 @@ static void on_key(int code, int value)
 	case BTN_DPAD_UP:   menu_move(-1); break;
 	case BTN_DPAD_DOWN: menu_move(1); break;
 	case BTN_EAST:
-	case BTN_START:     menu_pick(); break;
-	case BTN_SOUTH:     menu_close(); break;
+	case BTN_START:
+	case BTN_SOUTH:     g.armed = code; break;
 	}
 }
 
@@ -656,6 +741,15 @@ static int is_pad(int fd)
 #undef HAS
 }
 
+static char pad_path[MAXPADS][32];
+
+static int known_pad(int count, const char *path)
+{
+	for (int i = 0; i < count; i++)
+		if (!strcmp(pad_path[i], path)) return 1;
+	return 0;
+}
+
 static int scan_pads(struct pollfd *p, int count)
 {
 	for (int n = 0; n < 32 && count < MAXPADS; n++) {
@@ -663,10 +757,12 @@ static int scan_pads(struct pollfd *p, int count)
 		int fd;
 
 		snprintf(path, sizeof(path), "/dev/input/event%d", n);
+		if (known_pad(count, path)) continue;
 		if ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) continue;
 		if (!is_pad(fd)) { close(fd); continue; }
 		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
 		fprintf(stderr, "pad on %s (%s)\n", path, name);
+		snprintf(pad_path[count], sizeof(pad_path[count]), "%s", path);
 		p[count].fd = fd;
 		p[count].events = POLLIN;
 		count++;
@@ -674,10 +770,19 @@ static int scan_pads(struct pollfd *p, int count)
 	return count;
 }
 
+static long now_s(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec;
+}
+
 int main(int argc, char **argv)
 {
 	struct pollfd p[MAXPADS];
 	int count = 0;
+	long last_scan = 0;
 
 	if (argc >= 3 && !strcmp(argv[1], "--render")) {
 		if (render_overlay(argv[2], argc > 3 ? argv[3] : NULL)) { perror("render"); return 1; }
@@ -688,10 +793,16 @@ int main(int argc, char **argv)
 	setvbuf(stderr, NULL, _IOLBF, 0);
 
 	for (;;) {
-		if (count == 0) {
-			count = scan_pads(p, 0);
-			if (!count) { sleep(1); continue; }   /* the serial pad appears once its UART delivers a valid frame */
-			g.menu_down = g.chord = 0;
+		/* Look for pads while none is open, and every few seconds after that: a USB pad that was already plugged
+		 * in must not keep the built-in pad (which only appears once its UART delivers a valid frame) from being
+		 * picked up later. */
+		if (count == 0 || (count < MAXPADS && now_s() - last_scan >= 3)) {
+			int before = count;
+
+			count = scan_pads(p, count);
+			last_scan = now_s();
+			if (!count) { sleep(1); continue; }
+			if (!before) g.menu_down = g.chord = g.armed = 0;
 		}
 
 		if (poll(p, count, 500) < 0) continue;
@@ -703,7 +814,10 @@ int main(int argc, char **argv)
 
 			if (p[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
 				close(p[i].fd);
-				p[i] = p[--count];
+				count--;
+				p[i] = p[count];
+				memcpy(pad_path[i], pad_path[count], sizeof(pad_path[i]));
+				pad_path[count][0] = 0;
 				i--;
 				continue;
 			}
