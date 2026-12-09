@@ -15,9 +15,9 @@
  *                      offers is OVERLAY_NEXT (step to the next screen, wrapping), so this keeps track of which
  *                      screen is showing and steps forward as many times as needed.
  *
- * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it from the item table below
- * (panel, title, rows, selection bar, hint footer, using the launcher's pixel font) and writes the screens and the
- * overlay cfg. galla-session runs it before every game, so the menu follows the item table and shows the game's name.
+ * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
+ * (header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
+ * and writes the screens and the overlay cfg. galla-session runs it before every game, so the menu follows the item table and shows the game's name.
  * Add an entry to ITEMS (and a case in menu_pick) and the panel, the screen count and the navigation follow.
  * The pad is read from evdev without grabbing it, so the launcher, RetroArch and this all see the same events.
  *
@@ -27,12 +27,14 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -50,9 +52,9 @@ enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
 #define OVERLAYS  (1 + NITEMS)   /* screens in gamemenu.cfg: 0 = hidden, 1 + item = that item highlighted */
 
 static const struct { const char *file, *label; } ITEMS[NITEMS] = {
-	[IT_RESUME]  = { "resume",  "RESUME" },
-	[IT_RESTART] = { "restart", "RESTART" },
-	[IT_QUIT]    = { "quit",    "QUIT" },
+	[IT_RESUME]  = { "resume",  "Resume" },
+	[IT_RESTART] = { "restart", "Restart" },
+	[IT_QUIT]    = { "quit",    "Quit" },
 };
 
 static struct {
@@ -67,93 +69,228 @@ static struct {
 
 
 /* ---- panel renderer ----
- * A 240x240 logical canvas (the launcher's), drawn with a few small widgets and written scaled up 3x (nearest) to the
- * Rotate's 720x720 screen, so RetroArch shows it 1:1 with no smoothing. */
+ * GallaUI's own widgets, ported 1:1 from galla-ui.c: the same 240x240 logical canvas, palette (tinted by the launcher's
+ * saved color scheme), pixel-rounded boxes with hard drop shadows, 1px text shadow, bold title, header rule, list rows
+ * (accent box + light border on the selection, striped rows otherwise) and the footer with white button caps. It is
+ * written scaled up 3x (nearest) to the Rotate's 720x720 screen, so RetroArch shows it 1:1 with no smoothing. */
 #define LOGICAL 240
 #define SCALE   3
-#define PANEL_W 120
+#define PANEL_W 132
+#define MARGIN  8
+#define ROW_H   24                      /* GallaUI's "Large" list row */
+#define LIST_Y  40
+#define FOOT_Y  (LOGICAL - MARGIN - 11)
+#ifndef ROMS_ROOT
+#define ROMS_ROOT "/mnt/ROMS"
+#endif
+#define THEME_FILE ROMS_ROOT "/galla/colorscheme"
 
 typedef struct { uint8_t r, g, b; } Rgb;
-static const Rgb BLACK = { 8, 0, 3 }, WHITE = { 255, 244, 244 }, DIM = { 216, 168, 172 }, MUTE = { 150, 84, 92 },
-	RED = { 232, 40, 52 }, REDM = { 150, 18, 32 }, REDD = { 74, 8, 18 };   /* the launcher's palette */
+
+/* GallaUI's color schemes: the art is red, the others turn its hue while keeping each color's brightness */
+static const struct { const char *name; int hue; float sat; } THEMES[] = {
+	{ "Crimson", 0, 1.f },   { "Orange", 28, 1.f },  { "Gold", 48, 1.f },
+	{ "Green", 135, .85f },  { "Teal", 182, .9f },   { "Blue", 223, .9f },
+	{ "Purple", 275, .85f }, { "Pink", 330, .85f },  { "Mono", 0, 0.f },
+};
+#define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
+static int theme;
+static Rgb K_BLACK, K_SHADE, K_WHITE, K_DIM, K_MUTE, K_RED, K_REDL, K_REDM, K_REDD;
+
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static Rgb tint(Rgb c)
+{
+	float r = c.r, g = c.g, b = c.b, v[3];
+	float hi = fmaxf(r, fmaxf(g, b)), lo = fminf(r, fminf(g, b)), d = hi - lo;
+	float h = d <= 0 ? 0 : hi == r ? 60 * (g - b) / d : hi == g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
+	float want = .299f * r + .587f * g + .114f * b, got;
+
+	if (!theme) return c;
+	h = fmodf(h + THEMES[theme].hue + 720, 360);
+	d *= THEMES[theme].sat;
+	for (int i = 0; i < 3; i++) {
+		float k = fmodf((i == 0 ? 5 : i == 1 ? 3 : 1) + h / 60, 6);
+		v[i] = hi - d * clampf(fminf(k, 4 - k), 0, 1);
+	}
+	got = .299f * v[0] + .587f * v[1] + .114f * v[2];
+	for (int i = 0; i < 3; i++) {
+		if (got > want) v[i] *= want / got;
+		else if (got < 255) v[i] += (255 - v[i]) * (want - got) / (255 - got);
+	}
+	return (Rgb){ (uint8_t)(v[0] + .5f), (uint8_t)(v[1] + .5f), (uint8_t)(v[2] + .5f) };
+}
+
+static void palette(void)
+{
+	char v[32] = "";
+	FILE *f = fopen(THEME_FILE, "r");
+
+	theme = 0;
+	if (f) {
+		if (fgets(v, sizeof(v), f)) {
+			v[strcspn(v, "\r\n")] = 0;
+			for (int i = 0; i < NTHEME; i++) if (!strcasecmp(v, THEMES[i].name)) theme = i;
+		}
+		fclose(f);
+	}
+	K_BLACK = tint((Rgb){ 8, 0, 3 });       K_SHADE = tint((Rgb){ 24, 0, 6 });
+	K_WHITE = tint((Rgb){ 255, 244, 244 }); K_DIM   = tint((Rgb){ 216, 168, 172 });
+	K_MUTE  = tint((Rgb){ 150, 84, 92 });   K_RED   = tint((Rgb){ 232, 40, 52 });
+	K_REDL  = tint((Rgb){ 255, 112, 120 }); K_REDM  = tint((Rgb){ 150, 18, 32 });
+	K_REDD  = tint((Rgb){ 74, 8, 18 });
+}
 
 static uint8_t canvas[LOGICAL * LOGICAL * 4];
 
+/* source-over blend into the RGBA canvas (straight alpha) */
 static void put(int x, int y, Rgb c, int a)
 {
 	uint8_t *p;
-	if (x < 0 || y < 0 || x >= LOGICAL || y >= LOGICAL) return;
+	int da, oa;
+
+	if (x < 0 || y < 0 || x >= LOGICAL || y >= LOGICAL || a <= 0) return;
 	p = canvas + (y * LOGICAL + x) * 4;
-	p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = a;
+	da = p[3];
+	oa = a + da * (255 - a) / 255;
+	if (!oa) return;
+	p[0] = (c.r * a + p[0] * da * (255 - a) / 255) / oa;
+	p[1] = (c.g * a + p[1] * da * (255 - a) / 255) / oa;
+	p[2] = (c.b * a + p[2] * da * (255 - a) / 255) / oa;
+	p[3] = oa;
 }
 
-static void w_rect(int x, int y, int w, int h, Rgb c, int a)
+static void rect_a(int x, int y, int w, int h, Rgb c, int a)
 {
 	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, c, a);
 }
+static void rect(int x, int y, int w, int h, Rgb c) { rect_a(x, y, w, h, c, 255); }
 
-static void w_text(int x, int y, const char *s, int sc, Rgb c)
+static void pbox(int x, int y, int w, int h, Rgb fill, Rgb border)   /* bordered box with notched corners */
 {
-	for (; *s; s++, x += PXF_ADV * sc) {
-		int gi = (unsigned char)*s - 32;
-		if (gi < 0 || gi >= GLYPH_STAR) gi = 0;
-		for (int row = 0; row < PXF_H; row++)
-			for (int bit = 0; bit < PXF_W; bit++)
-				if (px_font[gi][row] & (1 << (PXF_W - 1 - bit))) w_rect(x + bit * sc, y + row * sc, sc, sc, c, 255);
-	}
+	rect(x + 1, y, w - 2, h, border);
+	rect(x, y + 1, w, h - 2, border);
+	rect(x + 1, y + 1, w - 2, h - 2, fill);
+}
+static void pshadow(int x, int y, int w, int h, int a) { rect_a(x + 2, y + 2, w, h, K_BLACK, a); }   /* hard drop shadow */
+
+enum { T_L = 0, T_C = 1, T_R = 2, T_BOLD = 4, T_FLAT = 8 };
+
+static int text_w(const char *s, int sc, int fl)
+{
+	int n = (int)strlen(s);
+	return n ? n * (PXF_ADV + ((fl & T_BOLD) ? 1 : 0)) * sc - sc : 0;
 }
 
-static void w_glyph(int x, int y, int gi, int sc, Rgb c)
+static void glyph(int gi, int x, int y, int sc, Rgb c, int a)
 {
 	for (int row = 0; row < PXF_H; row++)
 		for (int bit = 0; bit < PXF_W; bit++)
-			if (px_font[gi][row] & (1 << (PXF_W - 1 - bit))) w_rect(x + bit * sc, y + row * sc, sc, sc, c, 255);
+			if (px_font[gi][row] & (1 << (PXF_W - 1 - bit))) rect_a(x + bit * sc, y + row * sc, sc, sc, c, a);
 }
 
-/* text clipped to max_w with a trailing "..." */
-static void w_text_fit(int x, int y, const char *s, int sc, Rgb c, int max_w)
+static void run(const char *s, int sc, Rgb c, int x, int y, int bold, int a)
 {
-	char buf[64];
-	int fit = max_w / (PXF_ADV * sc);
-
-	if ((int)strlen(s) <= fit) { w_text(x, y, s, sc, c); return; }
-	if (fit < 4) return;
-	snprintf(buf, sizeof(buf), "%.*s...", fit - 3 < 60 ? fit - 3 : 60, s);
-	w_text(x, y, buf, sc, c);
-}
-
-#define ROW_Y0  52
-#define ROW_H   30
-
-/* one list row; the selected one gets the accent bar and an arrow */
-static void w_row(int i, const char *label, int selected)
-{
-	int y = ROW_Y0 + i * ROW_H;
-
-	if (selected) {
-		w_rect(4, y - 6, PANEL_W - 9, 26, RED, 255);
-		w_rect(4, y + 18, PANEL_W - 9, 2, REDM, 255);
-		w_glyph(9, y - 1, GLYPH_RIGHT, 2, WHITE);
-		w_text(26, y, label, 2, WHITE);
-	} else {
-		w_text(26, y, label, 2, DIM);
+	for (; *s; s++) {
+		int gi = (unsigned char)*s - 32;
+		if (gi < 0 || gi >= GLYPH_STAR) gi = '?' - 32;
+		glyph(gi, x, y, sc, c, a);
+		if (bold) glyph(gi, x + sc, y, sc, c, a);
+		x += (PXF_ADV + (bold ? 1 : 0)) * sc;
 	}
+}
+
+/* y is the top of the capitals; drawn with GallaUI's 1-logical-pixel shadow */
+static void text(const char *s, int sc, Rgb c, int x, int y, int fl)
+{
+	int w = text_w(s, sc, fl);
+
+	if (!s || !*s) return;
+	if (fl & T_R) x -= w; else if (fl & T_C) x -= w / 2;
+	if (!(fl & T_FLAT)) run(s, sc, K_SHADE, x + sc, y + sc, fl & T_BOLD, 255 * 7 / 10);
+	run(s, sc, c, x, y, fl & T_BOLD, 255);
+}
+
+static void fit_text(const char *s, int sc, int maxw, char *out, size_t n)
+{
+	int keep;
+
+	snprintf(out, n, "%s", s);
+	if (text_w(out, sc, 0) <= maxw) return;
+	keep = (maxw + sc) / (PXF_ADV * sc) - 3;
+	if (keep < 1) keep = 1;
+	snprintf(out, n, "%.*s...", keep < 56 ? keep : 56, s);
+}
+
+typedef struct { const char *glyph, *label; } Hint;
+
+static void button_cap(int x, int y, const char *g)
+{
+	rect(x + 1, y, 9, 11, K_WHITE);
+	rect(x, y + 1, 11, 9, K_WHITE);
+	rect(x + 1, y + 9, 9, 2, K_DIM);   /* bottom lip */
+	text(g, 1, K_REDM, x + 3, y + 2, T_FLAT);
+}
+
+static void draw_hints(const Hint *h, int n, int x, int y)
+{
+	for (int i = 0; i < n; i++) {
+		button_cap(x, y, h[i].glyph);
+		x += 15;
+		text(h[i].label, 1, K_WHITE, x, y + 2, T_L);
+		x += text_w(h[i].label, 1, 0) + 10;
+	}
+}
+
+static void draw_header(const char *title)
+{
+	text("Paused", 2, K_WHITE, PANEL_W / 2, 3, T_C | T_BOLD);
+	rect(0, 19, PANEL_W, 1, K_REDM);
+	rect(0, 20, PANEL_W, 1, K_BLACK);
+	if (title && *title) {
+		char buf[64];
+		fit_text(title, 1, PANEL_W - 2 * MARGIN, buf, sizeof(buf));
+		text(buf, 1, K_DIM, PANEL_W / 2, 27, T_C);
+	}
+}
+
+/* one list row, as GallaUI's draw_list: the selected row is an accent box with a light border and a shadow */
+static void draw_row(int i, const char *label, int on)
+{
+	const int rw = PANEL_W - 2 * MARGIN, pad = 5;
+	int y = LIST_Y + i * ROW_H, ty = y + (ROW_H - PXF_CAP * 2) / 2;
+	char lab[64];
+
+	if (on) {
+		pshadow(MARGIN, y, rw, ROW_H - 1, 110);
+		pbox(MARGIN, y, rw, ROW_H - 1, K_RED, K_REDL);
+	} else if (i & 1) {
+		rect_a(MARGIN, y, rw, ROW_H - 1, K_REDD, 120);
+	}
+	fit_text(label, 2, rw - 2 * pad, lab, sizeof(lab));
+	text(lab, 2, on ? K_WHITE : K_DIM, MARGIN + pad, ty, T_L);
+}
+
+static void draw_footer(const Hint *h, int n)
+{
+	rect_a(0, FOOT_Y - 6, PANEL_W, LOGICAL - FOOT_Y + 6, K_BLACK, 90);
+	rect(0, FOOT_Y - 6, PANEL_W, 1, K_REDM);
+	draw_hints(h, n, MARGIN, FOOT_Y);
 }
 
 static void paint(int selected, const char *title)
 {
+	static const Hint hints[] = { { "A", "Select" }, { "B", "Resume" } };
+
 	memset(canvas, 0, sizeof(canvas));
-	w_rect(0, 0, LOGICAL, LOGICAL, BLACK, 110);          /* dim the paused game */
-	w_rect(0, 0, PANEL_W, LOGICAL, BLACK, 238);          /* panel */
-	w_rect(PANEL_W - 2, 0, 1, LOGICAL, RED, 255);        /* accent edge */
-	w_rect(PANEL_W - 1, 0, 1, LOGICAL, REDD, 255);
-	w_text(10, 10, "PAUSED", 2, WHITE);
-	if (title && *title) w_text_fit(10, 28, title, 1, MUTE, PANEL_W - 22);
-	w_rect(10, 40, PANEL_W - 22, 2, RED, 255);
-	for (int i = 0; i < NITEMS; i++) w_row(i, ITEMS[i].label, i == selected);
-	w_text(10, 200, "UP/DOWN MOVE", 1, MUTE);
-	w_text(10, 212, "A SELECT", 1, MUTE);
-	w_text(10, 224, "B RESUME", 1, MUTE);
+	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);          /* dim the paused game */
+	rect_a(PANEL_W, 0, 3, LOGICAL, K_BLACK, 120);          /* panel's drop shadow onto the game */
+	rect_a(0, 0, PANEL_W, LOGICAL, K_BLACK, 244);          /* panel */
+	rect(PANEL_W - 2, 0, 1, LOGICAL, K_REDM);              /* accent edge, as the header rule */
+	rect(PANEL_W - 1, 0, 1, LOGICAL, K_BLACK);
+	draw_header(title);
+	for (int i = 0; i < NITEMS; i++) draw_row(i, ITEMS[i].label, i == selected);
+	draw_footer(hints, 2);
 }
 
 /* ---- PNG output (RGBA8, zlib) ---- */
@@ -213,6 +350,7 @@ static int render_overlay(const char *dir, const char *title)
 	char path[300], tmp[320];
 	FILE *f;
 
+	palette();
 	mkdir(dir, 0755);
 	snprintf(path, sizeof(path), "%s/gamemenu.cfg", dir);
 	unlink(path);

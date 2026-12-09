@@ -11,7 +11,7 @@ GALLA_GAMEMENU_POST_RSYNC_HOOKS += GALLA_GAMEMENU_COPY_FONT
 
 define GALLA_GAMEMENU_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) -O2 -Wall $(TARGET_LDFLAGS) \
-		-o $(@D)/galla-gamemenu $(@D)/galla-gamemenu.c -lz
+		-o $(@D)/galla-gamemenu $(@D)/galla-gamemenu.c -lz -lm
 endef
 
 define GALLA_GAMEMENU_INSTALL_TARGET_CMDS
