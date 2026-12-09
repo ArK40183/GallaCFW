@@ -132,6 +132,19 @@ int main(void)
 	if (g.shown != 3) { printf("FAIL shown after recovery open: %d\n", g.shown); failures++; }
 	tap(BTN_SOUTH); sent[0] = 0;
 
+	/* If a close was interrupted on a slide-out frame, D-pad navigation must
+	 * first recover to the hidden screen instead of applying menu-ring modulo
+	 * arithmetic to a frame index (which used to strand the menu half closed). */
+	g.open = 1; g.sel = IT_RESUME; g.shown = EXIT_START + 1; g.paused = 1;
+	sent[0] = 0;
+	menu_move(1);
+	expect("D-pad down recovers an overlay left on a slide-out frame",
+	       "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	if (!g.open || g.sel != IT_RESTART || g.shown != overlay_for_selection(IT_RESTART)) {
+		puts("FAIL D-pad recovery state"); failures++;
+	}
+	menu_close(); sent[0] = 0;
+
 	/* D-pad and A do nothing while the menu is closed */
 	tap(BTN_DPAD_DOWN); tap(BTN_EAST); tap(BTN_SOUTH);
 	expect("buttons ignored with menu closed", "");

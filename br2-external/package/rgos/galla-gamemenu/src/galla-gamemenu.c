@@ -626,6 +626,13 @@ static int overlay_to(int screen)
 /* Keep selection navigation on the original four-screen ring; slide frames are only used on close. */
 static int overlay_to_menu(int screen)
 {
+	/* A previous close can be interrupted while the overlay is on one of the
+	 * slide-out frames. Those frames are outside the menu's four-screen ring;
+	 * doing modulo MENU_SCREENS with that index produces a negative step count
+	 * and leaves the panel stranded halfway off-screen. Recover through the
+	 * full overlay ring to the hidden screen before doing menu navigation. */
+	if (g.shown >= MENU_SCREENS && overlay_to(0)) return -1;
+
 	int steps = (screen - g.shown + MENU_SCREENS) % MENU_SCREENS;
 	while (steps--) {
 		if (ra_send("OVERLAY_NEXT\n")) return -1;
