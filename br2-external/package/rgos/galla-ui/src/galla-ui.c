@@ -55,6 +55,7 @@
 #define HIST_FILE   GALLA_DIR "/history"
 #define ACT_FILE    GALLA_DIR "/activity"
 #define COVER_DIR   GALLA_DIR "/covers"
+#define ART_DIR     ROMS_ROOT "/artwork"         /* ROMS:/artwork mirrors roms/: roms/gb/x/mario.gb -> artwork/gb/x/mario.png */
 #define APP_DIR     GALLA_DIR "/apps"
 #define CORE_SD_DIR GALLA_DIR "/cores"           /* cores installed by the Core Installer (ROMS:/galla/cores) */
 #ifndef WIFI_BIN
@@ -2737,15 +2738,41 @@ static SDL_Texture *cover_tex;
 static int cover_w, cover_h;
 static char cover_key[PL];
 
-static void load_cover(const Game *g)
+/* Cover candidates, first hit wins: ROMS:/artwork/<same path as the ROM, extension swapped>, then the older
+ * flat ROMS:/galla/covers/<rom file name without extension>. */
+static int cover_path(const Game *g, int n, char *out, size_t sz)
 {
 	static const char *exts[] = { "png", "jpg", "jpeg" };
+	const int ne = 3;
+	if (n < ne) {
+		size_t tl = strlen(ROMS_TOP);
+		char rel[PATH_MAX];
+		char *sl, *dot;
+		if (strncmp(g->path, ROMS_TOP "/", tl + 1)) return 0;     /* not under roms/: only the flat folder applies */
+		snprintf(rel, sizeof(rel), "%s", g->path + tl);          /* "/gb/gigidy/mario.gb" */
+		sl = strrchr(rel, '/');
+		dot = strrchr(rel, '.');
+		if (dot && sl && dot > sl) *dot = 0;
+		snprintf(out, sz, ART_DIR "%s.%s", rel, exts[n]);
+		return 1;
+	}
+	if (n < 2 * ne) {
+		snprintf(out, sz, COVER_DIR "/%s.%s", g->stem, exts[n - ne]);
+		return 1;
+	}
+	return -1;
+}
+
+static void load_cover(const Game *g)
+{
 	if (!strcmp(cover_key, g->path)) return;
 	snprintf(cover_key, sizeof(cover_key), "%s", g->path);
 	if (cover_tex) { SDL_DestroyTexture(cover_tex); cover_tex = NULL; }
-	for (int i = 0; i < 3 && !cover_tex; i++) {
+	for (int i = 0; !cover_tex; i++) {
 		char p[PATH_MAX + 64];
-		snprintf(p, sizeof(p), COVER_DIR "/%s.%s", g->stem, exts[i]);
+		int r = cover_path(g, i, p, sizeof(p));
+		if (r < 0) break;
+		if (!r) continue;
 		if (access(p, R_OK)) continue;
 		SDL_Surface *raw = IMG_Load(p), *src, *dst;
 		if (!raw) continue;

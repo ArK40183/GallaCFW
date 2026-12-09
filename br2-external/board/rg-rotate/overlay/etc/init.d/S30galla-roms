@@ -91,7 +91,7 @@ setup() {
 	fi
 
 	# no fixed system folders: drop games anywhere under roms/, at any depth
-	mkdir -p "$MNT/roms"
+	mkdir -p "$MNT/roms" "$MNT/artwork"
 	mkdir -p "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
 	# BIOS files get their own folder next to roms/. Older builds kept them in galla/system: move them over.
 	mkdir -p "$MNT/bios"

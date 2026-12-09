@@ -35,10 +35,8 @@ static void touch(const char *path, const char *data)
 	if (f) { fputs(data, f); fclose(f); }
 }
 
-static void make_cover(const char *stem)
+static void make_cover_at(const char *p)
 {
-	char p[PATH_MAX];
-	snprintf(p, sizeof(p), COVER_DIR "/%s.png", stem);
 	FILE *f = fopen(p, "wb");
 	fprintf(f, "P6\n160 144\n255\n");              /* test pattern, not a real PNG */
 	for (int y = 0; y < 144; y++)
@@ -47,6 +45,13 @@ static void make_cover(const char *stem)
 			fwrite(c, 1, 3, f);
 		}
 	fclose(f);
+}
+
+static void make_cover(const char *stem)
+{
+	char p[PATH_MAX];
+	snprintf(p, sizeof(p), COVER_DIR "/%s.png", stem);
+	make_cover_at(p);
 }
 
 int main(int argc, char **argv)
@@ -64,7 +69,7 @@ int main(int argc, char **argv)
 	if (argc < 2) { fprintf(stderr, "usage: snapshot <outdir>\n"); return 1; }
 	OUT = argv[1];
 	mkdir(OUT, 0755);
-	snprintf(cmd, sizeof(cmd), "rm -rf " ROMS_ROOT "; mkdir -p " ROMS_ROOT "/roms/ngp " ROMS_ROOT "/roms/ngpc " ROMS_ROOT "/roms/gb " ROMS_ROOT "/roms/gbc " ROMS_ROOT "/galla/covers " ROMS_ROOT "/galla/apps");
+	snprintf(cmd, sizeof(cmd), "rm -rf " ROMS_ROOT "; mkdir -p " ROMS_ROOT "/roms/ngp " ROMS_ROOT "/roms/ngpc " ROMS_ROOT "/roms/gb " ROMS_ROOT "/roms/gbc " ROMS_ROOT "/galla/covers " ROMS_ROOT "/artwork/gb " ROMS_ROOT "/galla/apps");
 	if (system(cmd)) return 1;
 	for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
 		snprintf(p, sizeof(p), ROMS_ROOT "/roms/%s/%s", strstr(names[i], ".ngp") ? "ngp" : strstr(names[i], ".gbc") ? "gbc" : strstr(names[i], ".gb") ? "gb" : "ngpc", names[i]);
@@ -73,6 +78,7 @@ int main(int argc, char **argv)
 	touch(ROMS_ROOT "/galla/apps/File Manager.sh", "");
 	touch(ROMS_ROOT "/galla/apps/WiFi Setup.sh", "");
 	make_cover("Sonic Pocket Adventure (World)");
+	make_cover_at(ROMS_ROOT "/artwork/gb/Super Mario Land (World).png");   /* mirrors roms/gb/Super Mario Land (World).gb */
 	make_cover("Pac-Man (World)");
 	snprintf(p, sizeof(p), "%s", ROMS_ROOT "/roms/ngpc/Pac-Man (World).ngc");
 	{
