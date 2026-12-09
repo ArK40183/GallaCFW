@@ -125,6 +125,13 @@ int main(void)
 		if (text_w(t, 1, 0) > 60) { printf("FAIL fit_text too wide: [%s]\n", t); failures++; }
 	}
 
+	/* a close that was cut short leaves a slide-out frame showing: the next open first goes on round to hidden */
+	g.open = 0; g.shown = EXIT_START + 1; g.paused = 0; sent[0] = 0;
+	tap(BTN_MODE);
+	expect("open after an interrupted close", "PAUSE_TOGGLE OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	if (g.shown != 3) { printf("FAIL shown after recovery open: %d\n", g.shown); failures++; }
+	tap(BTN_SOUTH); sent[0] = 0;
+
 	/* D-pad and A do nothing while the menu is closed */
 	tap(BTN_DPAD_DOWN); tap(BTN_EAST); tap(BTN_SOUTH);
 	expect("buttons ignored with menu closed", "");

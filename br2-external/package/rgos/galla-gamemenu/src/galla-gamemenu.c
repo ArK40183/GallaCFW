@@ -47,7 +47,8 @@
 #define FIFO      "/run/galla/ra.cmd"
 #define RA_LOG    "/run/galla/retroarch.log"
 #define MAXPADS   4
-#define CMD_GAP   40000   /* us. RetroArch merges commands that land in the same frame, so space them out */
+#define CMD_GAP   15000   /* us settle time after RetroArch has read a command (see ra_send) */
+#define CMD_DRAIN_MS 1500 /* longest we wait for RetroArch to read a command (a core reset can stall it for a while) */
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
 enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
@@ -548,6 +549,11 @@ static int ra_ready(int pid)
  * freeze the game behind nothing. */
 static int overlay_ready(void) { return access(OVERLAY_DIR "/gamemenu.cfg", R_OK) == 0; }
 
+/* RetroArch reads this FIFO once per main-loop iteration and merges everything that arrived since the last read into one
+ * command, so a second command written before the first was read is lost. A fixed delay is not safe: a slow core (Saturn,
+ * PS1, Dreamcast) or a core that is busy resetting takes longer than any delay we could pick, and the dropped
+ * OVERLAY_NEXTs left the panel stuck half way off the screen and out of step with g.shown. Instead, wait until the pipe
+ * is empty, i.e. RetroArch has really read the command, and only then return. */
 static int ra_send(const char *cmd)
 {
 	int fd = open(FIFO, O_WRONLY | O_NONBLOCK);
@@ -555,8 +561,16 @@ static int ra_send(const char *cmd)
 
 	if (fd < 0) return -1;
 	n = write(fd, cmd, strlen(cmd));
+	if (n >= 0) {
+		for (int waited = 0; waited < CMD_DRAIN_MS * 1000; waited += 2000) {
+			int pending = 0;
+
+			if (ioctl(fd, FIONREAD, &pending) < 0 || pending <= 0) break;
+			usleep(2000);
+		}
+	}
 	close(fd);
-	usleep(CMD_GAP);
+	usleep(CMD_GAP);   /* let the loop iteration that read it finish before the next command lands */
 	return n < 0 ? -1 : 0;
 }
 #else
@@ -622,6 +636,9 @@ static void menu_open(void)
 	g.sel = IT_RESUME;
 	g.open = 1;
 	g.armed = 0;
+	/* The overlay must be on the hidden screen here. If an earlier close was cut short it can be on a slide-out frame;
+	 * step on round to hidden first (those screens are blank or nearly so) instead of opening on a half-slid panel. */
+	if (g.shown >= MENU_SCREENS && overlay_to(0)) return;
 	overlay_to_menu(overlay_for_selection(g.sel));
 }
 
