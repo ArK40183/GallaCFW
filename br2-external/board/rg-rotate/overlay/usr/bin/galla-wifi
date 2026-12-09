@@ -1,0 +1,126 @@
+#!/bin/sh
+# galla-wifi: Wi-Fi control for the launcher (Configuration > Connectivity).
+#   status            one line: state<TAB>ssid<TAB>ip   (state: nodev|off|down|connected)
+#   on | off          switch Wi-Fi on/off (remembered across boots)
+#   scan              write nearby networks to /run/galla/wifi-scan (signal<TAB>secure<TAB>ssid)
+#   connect           join the network in /run/galla/wifi-req (line 1 SSID, line 2 password, empty = open)
+#   forget            drop the saved network
+# Settings live on the card: ROMS:/galla/wifi (1/0) and ROMS:/galla/wpa_supplicant.conf.
+IF=wlan0
+GDIR=/mnt/ROMS/galla
+CONF=$GDIR/wpa_supplicant.conf
+FLAG=$GDIR/wifi
+RUN=/run/galla
+REQ=$RUN/wifi-req
+SCAN=$RUN/wifi-scan
+mkdir -p "$RUN" 2>/dev/null
+
+cli() { wpa_cli -i "$IF" "$@" 2>/dev/null; }
+have_if() { [ -d "/sys/class/net/$IF" ]; }
+
+wait_if() {                                  # the driver may still be loading its firmware
+	for i in $(seq 1 30); do have_if && return 0; sleep 1; done
+	return 1
+}
+
+ip_of() { ifconfig "$IF" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p' | head -n 1; }
+
+running() { pidof wpa_supplicant >/dev/null 2>&1; }
+
+start() {
+	wait_if || return 1
+	mkdir -p "$GDIR" /run/wpa_supplicant
+	[ -f "$CONF" ] || printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=1\ncountry=00\n' > "$CONF"
+	chmod 600 "$CONF" 2>/dev/null
+	grep -q '^ctrl_interface=' "$CONF" || sed -i '1i ctrl_interface=/run/wpa_supplicant' "$CONF"
+	grep -q '^update_config=' "$CONF" || sed -i '1i update_config=1' "$CONF"
+	ifconfig "$IF" up 2>/dev/null
+	running || wpa_supplicant -B -i "$IF" -c "$CONF" -P /run/wpa_supplicant.pid >/dev/null 2>&1
+	for i in 1 2 3 4 5 6 7 8; do cli ping | grep -q PONG && break; sleep 1; done
+	pidof udhcpc >/dev/null 2>&1 || udhcpc -b -i "$IF" -p /run/udhcpc.pid >/dev/null 2>&1
+	return 0
+}
+
+stop() {
+	killall udhcpc 2>/dev/null
+	killall wpa_supplicant 2>/dev/null
+	ifconfig "$IF" 0.0.0.0 2>/dev/null
+	ifconfig "$IF" down 2>/dev/null
+}
+
+hexof() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+
+case "$1" in
+status)
+	have_if || { printf 'nodev\t\t\n'; exit 0; }
+	if ! running; then printf 'off\t\t\n'; exit 0; fi
+	st=$(cli status)
+	if echo "$st" | grep -q '^wpa_state=COMPLETED'; then
+		ssid=$(echo "$st" | sed -n 's/^ssid=//p' | head -n 1)
+		printf 'connected\t%s\t%s\n' "$ssid" "$(ip_of)"
+	else
+		printf 'down\t\t\n'
+	fi
+	;;
+on)
+	mkdir -p "$GDIR"; echo 1 > "$FLAG"
+	start
+	;;
+off)
+	mkdir -p "$GDIR"; echo 0 > "$FLAG"
+	stop
+	;;
+boot)
+	[ "$(cat "$FLAG" 2>/dev/null)" = 1 ] && start
+	exit 0
+	;;
+scan)
+	running || exit 1
+	cli scan >/dev/null
+	sleep 4
+	cli scan_results | awk -F'\t' 'NR>1 && $5!="" && $5 !~ /^\\x00/ {
+		sec = ($4 ~ /WPA|WEP|RSN|SAE/) ? 1 : 0
+		if (!($5 in best) || $3+0 > best[$5]+0) { best[$5] = $3; s[$5] = sec }
+	} END { for (n in best) printf "%d\t%d\t%s\n", best[n], s[n], n }' | sort -rn > "$SCAN.tmp"
+	mv "$SCAN.tmp" "$SCAN"
+	;;
+connect)
+	running || exit 1
+	[ -f "$REQ" ] || exit 1
+	{ IFS= read -r ssid; IFS= read -r pass; } < "$REQ"
+	rm -f "$REQ"
+	[ -n "$ssid" ] || exit 1
+	if [ -n "$pass" ] && { [ ${#pass} -lt 8 ] || [ ${#pass} -gt 63 ]; }; then exit 2; fi
+	cli remove_network all >/dev/null
+	id=$(cli add_network | tail -n 1)
+	[ -n "$id" ] || exit 1
+	cli set_network "$id" ssid "$(hexof "$ssid")" >/dev/null
+	if [ -n "$pass" ]; then cli set_network "$id" psk "\"$pass\"" >/dev/null
+	else cli set_network "$id" key_mgmt NONE >/dev/null; fi
+	cli select_network "$id" >/dev/null
+	cli enable_network "$id" >/dev/null
+	ok=0
+	for i in $(seq 1 25); do
+		cli status | grep -q '^wpa_state=COMPLETED' && { ok=1; break; }
+		sleep 1
+	done
+	if [ $ok = 1 ]; then
+		cli save_config >/dev/null
+		pidof udhcpc >/dev/null 2>&1 || udhcpc -b -i "$IF" -p /run/udhcpc.pid >/dev/null 2>&1
+		for i in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(ip_of)" ] && break; sleep 1; done
+		[ -n "$(ip_of)" ] || exit 4
+		exit 0
+	fi
+	cli remove_network "$id" >/dev/null           # wrong password etc: do not keep retrying it
+	cli save_config >/dev/null
+	exit 3
+	;;
+forget)
+	running && { cli remove_network all >/dev/null; cli save_config >/dev/null; cli disconnect >/dev/null; }
+	[ -f "$CONF" ] && sed -i '/^network={/,/^}/d' "$CONF"
+	;;
+*)
+	echo "usage: galla-wifi status|on|off|scan|connect|forget" >&2
+	exit 1
+	;;
+esac

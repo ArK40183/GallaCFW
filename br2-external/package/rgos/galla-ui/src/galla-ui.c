@@ -33,6 +33,8 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -54,6 +56,15 @@
 #define ACT_FILE    GALLA_DIR "/activity"
 #define COVER_DIR   GALLA_DIR "/covers"
 #define APP_DIR     GALLA_DIR "/apps"
+#define CORE_SD_DIR GALLA_DIR "/cores"           /* cores installed by the Core Installer (ROMS:/galla/cores) */
+#ifndef WIFI_BIN
+#define WIFI_BIN    "/usr/bin/galla-wifi"        /* Connectivity > Wi-Fi: scan, join, on/off (see that script) */
+#endif
+#define WIFI_REQ    "/run/galla/wifi-req"        /* SSID + password handed to `galla-wifi connect` (0600, deleted by it) */
+#define WIFI_SCAN   "/run/galla/wifi-scan"
+#ifndef COREINST_BIN
+#define COREINST_BIN "/usr/bin/galla-coreinst"   /* package galla-coreinst: does the actual listing/installing */
+#endif
 
 /* The logical canvas. The RG Rotate panel is 720x720 = 3 x 240. */
 #define LW 240
@@ -446,6 +457,21 @@ static int core_list(const char **out, int max)
 		for (int i = 0; i < n; i++) if (!strcmp(out[i], systems[y].core)) dup = 1;
 		if (!dup && n < max) out[n++] = systems[y].core;
 	}
+	/* cores installed from the card (Applications > Core Installer) can be picked per game or folder too */
+	static char sd[32][64];
+	int nsd = 0;
+	DIR *d = opendir(CORE_SD_DIR);
+	struct dirent *e;
+	while (d && (e = readdir(d)) && nsd < 32 && n < max) {
+		size_t l = strlen(e->d_name);
+		int dup = 0;
+		if (l < 12 || l >= 64 || strcmp(e->d_name + l - 3, ".so")) continue;
+		for (int i = 0; i < n; i++) if (!strcmp(out[i], e->d_name)) dup = 1;
+		if (dup) continue;
+		snprintf(sd[nsd], sizeof(sd[nsd]), "%s", e->d_name);
+		out[n++] = sd[nsd++];
+	}
+	if (d) closedir(d);
 	return n;
 }
 
@@ -1875,7 +1901,7 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_SYSTEMS, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE
+	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
@@ -1959,9 +1985,11 @@ static const char *screen_title(void)
 	case S_CREDITS:  return "Credits";
 	case S_THIRD:    return "Third Party";
 	case S_BIOS:     return "BIOS Files";
+	case S_COREINST: return "Core Installer";
 	case S_CONFIG:   return "Configuration";
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
 	case S_TZ:       return "Timezone";
+	case S_WIFI:     return "Wi-Fi Networks";
 	case S_BROWSE: {
 		const char *sl = bdepth ? strrchr(bdir, '/') : NULL;
 		return sl ? sl + 1 : "Browse Folders";
@@ -1981,6 +2009,8 @@ static const char *screen_empty(void)
 	case S_ACTIVITY: return "No play activity yet";
 	case S_SHOTS:    return "No screenshots yet";
 	case S_BIOS:     return "No BIOS files needed";
+	case S_COREINST: return "No cores listed";
+	case S_WIFI:     return "No networks found - X to rescan";
 	}
 	return "Nothing to show";
 }
@@ -2037,11 +2067,11 @@ static int count_apps(void)
 	DIR *d = opendir(APP_DIR);
 	struct dirent *e;
 	int n = 0;
-	if (!d) return 1;   /* RetroArch is always there */
+	if (!d) return 2;   /* RetroArch and the Core Installer are always there */
 	while ((e = readdir(d)))
 		if (e->d_name[0] != '.' && has_ext(e->d_name, ext, 1)) n++;
 	closedir(d);
-	return n + 1;
+	return n + 2;
 }
 
 static void refresh_main(void)
@@ -2059,6 +2089,197 @@ static void refresh_main(void)
 	snprintf(main_desc[5], sizeof(main_desc[5]), "Settings");
 	snprintf(main_desc[6], sizeof(main_desc[6]), "Restart the device");
 	snprintf(main_desc[7], sizeof(main_desc[7]), "Power the device off");
+}
+
+/* ---------------------------------------------------------------- core installer
+ * Applications > Core Installer is only the screen: the work (what is installed, copying a core in from ROMS:/cores,
+ * choosing a system's default, removing) is done by the galla-coreinst package's tool, which galla-session uses too. */
+typedef struct { char dir[32]; char file[64]; char name[48]; int builtin; char state[12]; } CoreRow;
+#define MAXCROW 96
+static CoreRow crow[MAXCROW];
+static int ncrow;
+
+static void load_corerows(void)
+{
+	char line[256];
+	FILE *p = popen(COREINST_BIN " list 2>/dev/null", "r");
+	ncrow = 0;
+	if (!p) return;
+	while (ncrow < MAXCROW && fgets(line, sizeof(line), p)) {
+		char *f[5], *c = line;
+		int i;
+		line[strcspn(line, "\n")] = 0;
+		for (i = 0; i < 5; i++) {
+			f[i] = c;
+			if (i < 4) { if (!(c = strchr(c, '|'))) break; *c++ = 0; }
+		}
+		if (i < 4 || sys_index(f[0]) < 0) continue;
+		CoreRow *r = &crow[ncrow++];
+		snprintf(r->dir, sizeof(r->dir), "%s", f[0]);
+		snprintf(r->file, sizeof(r->file), "%s", f[1]);
+		snprintf(r->name, sizeof(r->name), "%s", f[2]);
+		r->builtin = f[3][0] == '1';
+		snprintf(r->state, sizeof(r->state), "%s", f[4]);
+	}
+	pclose(p);
+}
+
+static int core_state_is(const CoreRow *r, const char *st) { return !strcmp(r->state, st); }
+static int core_removable(const CoreRow *r) { return !r->builtin && (core_state_is(r, "installed") || core_state_is(r, "default")); }
+
+static const char *core_state_label(const CoreRow *r)
+{
+	if (core_state_is(r, "default")) return "Default";
+	if (core_state_is(r, "installed")) return "Installed";
+	if (core_state_is(r, "ready")) return "Ready";
+	return "Not on card";
+}
+
+static void show_notice(const char *a, const char *b, const char *c, const char *d)
+{
+	snprintf(notice[0], sizeof(notice[0]), "%s", a);
+	snprintf(notice[1], sizeof(notice[1]), "%s", b);
+	snprintf(notice[2], sizeof(notice[2]), "%s", c);
+	snprintf(notice[3], sizeof(notice[3]), "%s", d);
+}
+
+/* run galla-coreinst with two arguments taken from the catalog (plain file names; the tool re-checks them) */
+static int coreinst_run(const char *cmd, const char *a, const char *b)
+{
+	char sh[512];
+	snprintf(sh, sizeof(sh), COREINST_BIN " %s '%s' '%s' >/dev/null 2>&1", cmd, a, b ? b : "");
+	return system(sh);
+}
+
+static void coreinst_ok(int i)
+{
+	char b[96];
+	if (i < 0 || i >= ncrow) return;
+	CoreRow *r = &crow[i];
+	if (core_state_is(r, "missing")) {
+		snprintf(b, sizeof(b), "Put %s", r->file);
+		show_notice("Core not on the card", b, "(or its .zip) in the", "cores folder of ROMS");
+	} else if (core_state_is(r, "ready")) {
+		if (coreinst_run("install", r->file, NULL)) show_notice("Install failed", r->file, "Could not copy or unzip it", "Card full or bad file?");
+	} else if (core_state_is(r, "installed")) {
+		coreinst_run("use", r->dir, r->file);
+	}
+}
+
+static void coreinst_remove(int i)
+{
+	if (i >= 0 && i < ncrow && core_removable(&crow[i])) coreinst_run("remove", crow[i].file, NULL);
+}
+
+/* ------------------------------------------------------------ Wi-Fi (Configuration > Connectivity) */
+
+enum { WK_NONE, WK_SCAN, WK_CONNECT, WK_ON, WK_OFF, WK_FORGET };
+typedef struct { char ssid[40]; int sig, secure; } WNet;
+static WNet wnets[48];
+static int nwnets;
+static char wst[16] = "off", wssid[40], wip[24];     /* galla-wifi status: state, network, address */
+static Uint32 wst_next;
+static pid_t wpid;                                    /* background galla-wifi job (0 = none) */
+static int wkind;
+static char wpend[40];                                /* network being joined */
+static void build(void);
+static void go_back(void);
+
+static void wifi_status_read(void)
+{
+	char ln[160];
+	FILE *f = popen(WIFI_BIN " status", "r");
+	wst[0] = wssid[0] = wip[0] = 0;
+	if (f) {
+		if (fgets(ln, sizeof(ln), f)) {
+			char *a = strtok(ln, "\t\n"), *b = a ? strtok(NULL, "\t\n") : NULL, *c = b ? strtok(NULL, "\t\n") : NULL;
+			/* empty middle fields collapse in strtok; the state decides which field is which */
+			if (a) snprintf(wst, sizeof(wst), "%s", a);
+			if (a && !strcmp(a, "connected")) {
+				if (b) snprintf(wssid, sizeof(wssid), "%s", b);
+				if (c) snprintf(wip, sizeof(wip), "%s", c);
+			}
+		}
+		pclose(f);
+	}
+	if (!wst[0]) snprintf(wst, sizeof(wst), "nodev");
+}
+
+static void wifi_scan_load(void)
+{
+	char ln[160];
+	FILE *f = fopen(WIFI_SCAN, "r");
+	nwnets = 0;
+	if (!f) return;
+	while (nwnets < (int)(sizeof(wnets) / sizeof(wnets[0])) && fgets(ln, sizeof(ln), f)) {
+		char *t1 = strchr(ln, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+		if (!t2) continue;
+		*t1 = *t2 = 0;
+		t2 += 1;
+		t2[strcspn(t2, "\r\n")] = 0;
+		if (!t2[0]) continue;
+		wnets[nwnets].sig = atoi(ln);
+		wnets[nwnets].secure = atoi(t1 + 1);
+		snprintf(wnets[nwnets].ssid, sizeof(wnets[nwnets].ssid), "%s", t2);
+		nwnets++;
+	}
+	fclose(f);
+}
+
+/* run `galla-wifi <cmd>` in the background; the main loop notices when it ends */
+static void wifi_spawn(int kind, const char *cmd)
+{
+	if (wpid) return;
+	pid_t p = fork();
+	if (p == 0) {
+		int nul = open("/dev/null", O_RDWR);
+		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+		execl(WIFI_BIN, "galla-wifi", cmd, (char *)NULL);
+		_exit(127);
+	}
+	if (p > 0) { wpid = p; wkind = kind; }
+	else show_notice("Wi-Fi", "Could not start", "the Wi-Fi helper", "");
+}
+
+static void wifi_connect(const char *ssid, const char *pass)
+{
+	int fd;
+	if (wpid) return;
+	mkdir("/run/galla", 0755);
+	unlink(WIFI_REQ);
+	fd = open(WIFI_REQ, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	if (fd < 0) { show_notice("Wi-Fi", "Could not write the", "connection request", ""); return; }
+	if (write(fd, ssid, strlen(ssid)) < 0 || write(fd, "\n", 1) < 0 || write(fd, pass, strlen(pass)) < 0 || write(fd, "\n", 1) < 0) { /* short write: the helper will reject it */ }
+	close(fd);
+	snprintf(wpend, sizeof(wpend), "%s", ssid);
+	wifi_spawn(WK_CONNECT, "connect");
+}
+
+/* called every frame: collect a finished job and show its result */
+static void wifi_reap(void)
+{
+	int st;
+	char b[64];
+	if (!wpid || waitpid(wpid, &st, WNOHANG) != wpid) return;
+	wpid = 0;
+	st = WIFEXITED(st) ? WEXITSTATUS(st) : 255;
+	wst_next = 0;
+	if (wkind == WK_SCAN) {
+		wifi_scan_load();
+		if (scr == S_WIFI) { build(); if (!nwnets && st) show_notice("Wi-Fi", "Scan failed", "Is Wi-Fi on and the", "chip detected?"); }
+	} else if (wkind == WK_CONNECT) {
+		if (!st) {
+			snprintf(b, sizeof(b), "%.40s", wpend);
+			show_notice("Wi-Fi", "Connected to", b, "");
+			if (scr == S_WIFI) go_back();
+		} else if (st == 2) show_notice("Wi-Fi", "Password must be", "8 to 63 characters", "");
+		else if (st == 3) show_notice("Wi-Fi", "Could not connect", "Wrong password or", "network out of range");
+		else if (st == 4) show_notice("Wi-Fi", "Joined, but no IP", "address was given", "Check the router");
+		else show_notice("Wi-Fi", "Could not connect", "Is Wi-Fi turned on?", "");
+	} else if (wkind == WK_ON && st) {
+		show_notice("Wi-Fi", "No Wi-Fi chip found", "or its driver did not", "load");
+	}
+	if (scr == S_CFGPAGE && ctx == 2) { int keep = sel; wifi_status_read(); build(); sel = keep < nitems ? keep : 0; }
 }
 
 static void build(void)
@@ -2143,6 +2364,7 @@ static void build(void)
 		struct dirent *e;
 		napps = 0;
 		add_item("RetroArch", "", -1);   /* built in: RetroArch's own menu (handled by galla-session) */
+		add_item("Core Installer", "", -2);   /* built in: install and choose emulator cores */
 		while (d && (e = readdir(d)) && napps < MAXL) {
 			if (e->d_name[0] == '.' || !has_ext(e->d_name, ext, 1)) continue;
 			snprintf(apps[napps], PL, "%s/%s", APP_DIR, e->d_name);
@@ -2235,6 +2457,14 @@ static void build(void)
 			add_item(buf, bios[i].ok ? "OK" : req ? "Missing" : "Optional", i);
 		}
 		break;
+	case S_COREINST:
+		load_corerows();
+		for (int i = 0; i < ncrow; i++) {
+			int si = sys_index(crow[i].dir);
+			snprintf(buf, sizeof(buf), "%s  %s", si >= 0 ? systems[si].tag : crow[i].dir, crow[i].name);
+			add_item(buf, core_state_label(&crow[i]), i);
+		}
+		break;
 	case S_CREDITS:
 		add_item("GallaOS", GALLA_VERSION, 0);
 		add_item("Layout from", "MustardOS", 0);
@@ -2296,6 +2526,19 @@ static void build(void)
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
 			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
+		} else if (ctx == 2) {                       /* Connectivity */
+			int on = strcmp(wst, "off") && strcmp(wst, "nodev"), conn = !strcmp(wst, "connected");
+			add_item("Wi-Fi", !strcmp(wst, "nodev") ? "No chip found" : on ? "On" : "Off", 0);
+			add_item("Network", conn ? (wssid[0] ? wssid : "Connected") : on ? "Not connected" : "-", 1);
+			if (conn && wip[0]) add_item("IP address", wip, 4);
+			add_item("Join network", "", 2);
+			add_item("Forget network", "", 3);
+		}
+		break;
+	case S_WIFI:
+		for (int i = 0; i < nwnets; i++) {
+			snprintf(buf, sizeof(buf), "%s %d%%", wnets[i].secure ? "Secured" : "Open", clampi(2 * (wnets[i].sig + 100), 0, 100));
+			add_item(wnets[i].ssid, buf, i);
 		}
 		break;
 	case S_TZ: {
@@ -2670,6 +2913,21 @@ static void draw_notice(void)
 	draw_hints(h, 1, (LW - hints_w(h, 1)) / 2, y + dh - 22);
 }
 
+static void draw_busy(void)
+{
+	const int dw = 168, dh = 56;
+	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 6, dots = (int)((SDL_GetTicks() / 400) % 4);
+	static const char *const MSG[] = { "", "Scanning", "Connecting", "Turning Wi-Fi on", "Turning Wi-Fi off", "Forgetting network" };
+	char b[48];
+	rect_a(0, 0, LW, LH, K_BLACK, 170);
+	pshadow(x, y, dw, dh, 160);
+	pbox(x, y, dw, dh, K_REDD, K_WHITE);
+	rect(x + 3, y + 3, dw - 6, 1, K_REDM);
+	snprintf(b, sizeof(b), "%s%.*s", MSG[wkind], dots, "...");
+	text("Wi-Fi", 1, K_WHITE, LW / 2, y + 12, T_C | T_BOLD, 255);
+	text(b, 1, K_DIM, LW / 2, y + 32, T_C, 255);
+}
+
 static void do_power(int what)
 {
 	sync();
@@ -2687,6 +2945,9 @@ static char opt_path[PATH_MAX];
 static const char *const KB_ROWS[5] = { "1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm._ ", "()&'!+,#:~" };
 static char kb_buf[120];
 static int kb_r, kb_c, kb_shift;
+static int pw_kb, kb_sym;                             /* Wi-Fi password entry (reuses the rename keyboard); symbol page */
+static const char *const KB_SYM[5] = { "1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\"<>,./?\\|", "`~ ()&#:!+" };
+static char pw_ssid[40];
 
 static void opt_cur_name(char *out, size_t n)
 {
@@ -2746,8 +3007,8 @@ static void opt_cycle(int row, int dir)
 		} while (cur >= 0 && cur == unk_sys);
 		snprintf(o->sys, sizeof(o->sys), "%s", cur < 0 ? "" : systems[cur].dir);
 	} else if (row == OPT_CORE) {
-		const char *cl[MAXSYS];
-		int n = core_list(cl, MAXSYS), cur = -1;
+		const char *cl[MAXSYS + 32];
+		int n = core_list(cl, MAXSYS + 32), cur = -1;
 		for (int i = 0; i < n; i++) if (!strcmp(o->core, cl[i])) cur = i;
 		cur += dir;
 		if (cur >= n) cur = -1;
@@ -2760,19 +3021,25 @@ static void opt_cycle(int row, int dir)
 
 static char kb_key(int r, int c)
 {
-	char ch = KB_ROWS[r][c];
+	char ch = pw_kb && kb_sym ? KB_SYM[r][c] : KB_ROWS[r][c];
 	return (kb_shift && ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
 }
 
 static void kb_type(char ch)
 {
 	size_t l = strlen(kb_buf);
-	if (l + 1 < sizeof(kb_buf) && l < 100) { kb_buf[l] = ch; kb_buf[l + 1] = 0; }
+	if (l + 1 < sizeof(kb_buf) && l < (size_t)(pw_kb ? 63 : 100)) { kb_buf[l] = ch; kb_buf[l + 1] = 0; }
 }
 static void kb_back(void) { size_t l = strlen(kb_buf); if (l) kb_buf[l - 1] = 0; }
 
 static void kb_done(void)
 {
+	if (pw_kb) {                                       /* Wi-Fi password: join the network */
+		pw_kb = 0;
+		wifi_connect(pw_ssid, kb_buf);
+		memset(kb_buf, 0, sizeof(kb_buf));
+		return;
+	}
 	Ovr *o = ovr_get(opt_path, 1);
 	size_t l = strlen(kb_buf);
 	while (l && kb_buf[l - 1] == ' ') kb_buf[--l] = 0;
@@ -2788,8 +3055,9 @@ static void kb_input(int act, int rp)
 {
 	if (rp >= 0 && rp == BTN_STA_CODE) { kb_done(); return; }
 	if (rp >= 0 && rp == BTN_SEL_CODE) { kb_shift ^= 1; return; }
+	if (pw_kb && rp >= 0 && rp == kmap[M_Y]) { kb_sym ^= 1; return; }
 	if (act == A_X) { kb_back(); return; }
-	if (act == A_BACK) { opt_kb = 0; return; }
+	if (act == A_BACK) { opt_kb = 0; if (pw_kb) { pw_kb = 0; memset(kb_buf, 0, sizeof(kb_buf)); } return; }
 	if (act == A_UP) {
 		if (kb_r == 5) kb_c = clampi(kb_c * 4 + 1, 0, 9);
 		kb_r = kb_r > 0 ? kb_r - 1 : 5;
@@ -2892,7 +3160,7 @@ static void draw_keyboard(void)
 	rect_a(0, 0, LW, LH, K_BLACK, 200);
 	pshadow(x, y, dw, dh, 160);
 	pbox(x, y, dw, dh, K_REDD, K_WHITE);
-	text("Rename", 1, K_WHITE, LW / 2, y + 7, T_C | T_BOLD, 255);
+	text(pw_kb ? "Wi-Fi password" : "Rename", 1, K_WHITE, LW / 2, y + 7, T_C | T_BOLD, 255);
 	pbox(x + 8, y + 18, dw - 16, 14, K_BLACK, K_REDL);
 	snprintf(shown, sizeof(shown), "%s%s", tail, (SDL_GetTicks() / 400) & 1 ? "_" : " ");
 	text(shown, 1, K_WHITE, x + 12, y + 22, T_L, 255);
@@ -2911,7 +3179,28 @@ static void draw_keyboard(void)
 		if (b == 0 && kb_shift) rect(cx, cy + ch - 2, bw - 2, 2, K_WHITE);
 		text(BTN[b], 1, K_WHITE, cx + (bw - 2) / 2, cy + 3, T_C | T_FLAT, 255);
 	}
-	text("SEL shift  START done  X del", 1, K_DIM, LW / 2, y + dh - 11, T_C, 255);
+	text(pw_kb ? "SEL shift Y sym START ok X del" : "SEL shift  START done  X del", 1, K_DIM, LW / 2, y + dh - 11, T_C, 255);
+}
+
+/* A on a network: open ones join straight away, secured ones ask for the password first */
+static void wifi_pick(int i)
+{
+	if (i < 0 || i >= nwnets) return;
+	snprintf(pw_ssid, sizeof(pw_ssid), "%s", wnets[i].ssid);
+	if (!wnets[i].secure) { wifi_connect(pw_ssid, ""); return; }
+	kb_buf[0] = 0; kb_r = 1; kb_c = 0; kb_shift = 0; kb_sym = 0; pw_kb = 1;
+}
+
+static void wifi_cfg_ok(int ref)
+{
+	int on = strcmp(wst, "off") && strcmp(wst, "nodev");
+	if (ref == 0) wifi_spawn(on ? WK_OFF : WK_ON, on ? "off" : "on");
+	else if (ref == 2) {
+		if (!on) { show_notice("Wi-Fi", "Turn Wi-Fi on first", "", ""); return; }
+		nwnets = 0;
+		enter(S_WIFI, 0);
+		wifi_spawn(WK_SCAN, "scan");
+	} else if (ref == 3) wifi_spawn(WK_FORGET, "forget");
 }
 
 /* -------------------------------------------------------------- frame */
@@ -2927,7 +3216,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
-	switch (scr == S_CFGPAGE && ctx <= 1 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
+	switch (scr == S_CFGPAGE && ctx <= 2 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
 	case S_MAIN: {
 		Hint h[] = { { "A", "Select" } };
 		draw_main(dt, now);
@@ -2951,6 +3240,23 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 		int act = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ || scr == S_APPS || is_game_list();
 		Hint h[4];
 		int n = 0;
+		if (scr == S_COREINST && nitems) {
+			const CoreRow *cr = &crow[items[sel].ref];
+			h[n].glyph = "A"; h[n++].label = core_state_is(cr, "installed") ? "Use" : core_state_is(cr, "default") ? "In use" : "Install";
+			h[n].glyph = "B"; h[n++].label = "Back";
+			if (core_removable(cr)) { h[n].glyph = "X"; h[n++].label = "Remove"; }
+			draw_list(dt, now);
+			draw_footer(h, n);
+			break;
+		}
+		if (scr == S_WIFI) {
+			h[n].glyph = "A"; h[n++].label = "Join";
+			h[n].glyph = "B"; h[n++].label = "Back";
+			h[n].glyph = "X"; h[n++].label = "Rescan";
+			draw_list(dt, now);
+			draw_footer(h, n);
+			break;
+		}
 		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ ? "Select" : "Open"; }
 		h[n].glyph = "B"; h[n++].label = "Back";
 		if (is_game_list()) { h[n].glyph = "X"; h[n++].label = "Fav"; h[n].glyph = "S"; h[n++].label = "Options"; }
@@ -2961,6 +3267,8 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	}
 	if (opt_open) { draw_options(); if (opt_kb) draw_keyboard(); }
 	if (confirm) draw_confirm();
+	if (pw_kb) draw_keyboard();
+	if (wpid) draw_busy();
 	if (notice[0][0]) draw_notice();
 	if (fade > 0.f) rect_a(0, 0, LW, LH, K_BLACK, (int)(clampf(fade, 0, 1) * 255));
 }
@@ -3034,9 +3342,13 @@ static void handle_ok(int *quit)
 		break;
 	case S_APPS:
 		if (!nitems) break;
+		if (items[sel].ref == -2) { enter(S_COREINST, 0); break; }
 		if (items[sel].ref < 0) launch_entry("retroarch", "menu", NULL, NULL);
 		else launch_entry("app", apps[items[sel].ref], NULL, NULL);
 		*quit = 1;
+		break;
+	case S_COREINST:
+		if (nitems) { int keep = sel; coreinst_ok(items[sel].ref); build(); sel = keep < nitems ? keep : 0; }
 		break;
 	case S_INFO:
 		if (!nitems) break;
@@ -3044,7 +3356,12 @@ static void handle_ok(int *quit)
 		enter(INFO_TARGET[items[sel].ref], 0);
 		break;
 	case S_CONFIG: if (nitems) enter(S_CFGPAGE, items[sel].ref); break;
+	case S_WIFI:
+		if (!nitems) break;
+		wifi_pick(items[sel].ref);
+		break;
 	case S_CFGPAGE:
+		if (ctx == 2 && nitems) { wifi_cfg_ok(items[sel].ref); break; }
 		if (ctx > 1 || !nitems) break;
 		if (ctx == 1) { custom_step(items[sel].ref, 1); build(); }
 		else if (items[sel].ref == 0) enter(S_TZ, 0);
@@ -3248,9 +3565,13 @@ int main(void)
 				/* mapper owns the input until every button is set */
 			} else if (notice[0][0]) {
 				if (act == A_OK || act == A_BACK) notice[0][0] = 0;
+			} else if (wpid) {
+				/* a Wi-Fi job is running: ignore buttons until it finishes */
 			} else if (confirm) {
 				if (act == A_OK) { do_power(confirm); confirm = 0; }
 				else if (act == A_BACK) confirm = 0;
+			} else if (pw_kb) {
+				kb_input(act, rp);
 			} else if (opt_open) {
 				opt_input(act, rp);
 			} else if (scr == S_TESTER) {
@@ -3269,6 +3590,13 @@ int main(void)
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
 				else if (act == A_BACK) { if (!(scr == S_BROWSE && browse_up())) go_back(); }
+				else if (act == A_X && scr == S_WIFI) { nwnets = 0; build(); wifi_spawn(WK_SCAN, "scan"); }
+				else if (act == A_X && scr == S_COREINST && nitems) {
+					int keep = sel;
+					coreinst_remove(items[sel].ref);
+					build();
+					sel = keep < nitems ? keep : 0;
+				}
 				else if (act == A_X && is_game_list() && nitems && items[sel].ref >= 0) {
 					int keep = sel;
 					toggle_fav(games[items[sel].ref].path);
@@ -3276,6 +3604,17 @@ int main(void)
 					sel = keep < nitems ? keep : (nitems ? nitems - 1 : 0);
 				}
 			}
+		}
+
+		wifi_reap();
+		if (scr == S_CFGPAGE && ctx == 2 && !wpid && now >= wst_next) {   /* keep the Wi-Fi status current */
+			char o[sizeof(wst) + sizeof(wssid) + sizeof(wip)];
+			snprintf(o, sizeof(o), "%s|%s|%s", wst, wssid, wip);
+			wifi_status_read();
+			wst_next = now + 2000;
+			char n2[sizeof(o)];
+			snprintf(n2, sizeof(n2), "%s|%s|%s", wst, wssid, wip);
+			if (strcmp(o, n2) || !nitems) { int keep = sel; build(); sel = keep < nitems ? keep : 0; }
 		}
 
 		if (scr == S_CFGPAGE && ctx == 0) {          /* show volume button presses straight away */

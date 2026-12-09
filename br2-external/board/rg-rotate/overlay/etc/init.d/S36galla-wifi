@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  start) /usr/bin/galla-wifi boot >/dev/null 2>&1 & ;;
+  stop)  killall udhcpc wpa_supplicant 2>/dev/null ;;
+esac
+exit 0

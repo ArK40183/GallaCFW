@@ -1,0 +1,123 @@
+#!/bin/sh
+# galla-coreinst: install and choose libretro cores. The device has no network, so cores come from the SD card.
+#
+#   galla-coreinst list                  one row per core: dir|file|name|builtin|state
+#                                          state = default | installed | ready (file waiting in ROMS:/cores) | missing
+#   galla-coreinst install <file>        copy <file> (or unzip <file>.zip) from ROMS:/cores to ROMS:/galla/cores
+#   galla-coreinst use <dir> <file>      make <file> the core system <dir> uses ("builtin" = its cores.conf core)
+#   galla-coreinst remove <file>         delete an installed core; systems that used it go back to their built-in core
+#   galla-coreinst find <file>           print the full path of an installed or built-in core (exit 1 if none)
+#   galla-coreinst default <dir>         print the full path of the core system <dir> should run (exit 1 if unknown)
+#
+# Files: /etc/galla/cores.conf (built-in core per system), /etc/galla/corelist.conf (alternatives: dir|file|name),
+# ROMS:/galla/core-defaults (dir|file). Paths can be overridden for tests: CORE_DIR, ROMS, CORES_CONF, CORELIST_CONF.
+CORE_DIR=${CORE_DIR:-/usr/lib/libretro}
+ROMS=${ROMS:-/mnt/ROMS}
+CORES_CONF=${CORES_CONF:-/etc/galla/cores.conf}
+CORELIST_CONF=${CORELIST_CONF:-/etc/galla/corelist.conf}
+SD="$ROMS/galla/cores"
+IN="$ROMS/cores"
+DEFS="$ROMS/galla/core-defaults"
+
+# file names come from config files and the launcher: plain names only, never a path or shell syntax
+safe() { case "$1" in ''|*[!A-Za-z0-9._-]*|.*) return 1 ;; esac; }
+
+find_core() {
+	if [ -f "$CORE_DIR/$1" ]; then echo "$CORE_DIR/$1"
+	elif [ -f "$SD/$1" ]; then echo "$SD/$1"
+	else return 1; fi
+}
+
+default_of() {   # <dir>: the core file chosen for it, empty = built-in
+	[ -f "$DEFS" ] || return 0
+	while IFS='|' read -r d f; do
+		[ "$d" = "$1" ] && { echo "$f"; return 0; }
+	done < "$DEFS"
+}
+
+set_default() {  # <dir> [file]
+	mkdir -p "$ROMS/galla" 2>/dev/null
+	{ [ -f "$DEFS" ] && grep -v "^$1|" "$DEFS"; [ -n "$2" ] && echo "$1|$2"; } >"$DEFS.new" 2>/dev/null
+	mv "$DEFS.new" "$DEFS"
+}
+
+row() {  # <dir> <file> <name> <builtin>
+	if [ "$4" = 1 ]; then [ -f "$CORE_DIR/$2" ] && inst=1 || inst=0; else [ -f "$SD/$2" ] && inst=1 || inst=0; fi
+	def="$(default_of "$1")"
+	if [ -n "$def" ]; then [ "$def" = "$2" ] && isdef=1 || isdef=0; else isdef=$4; fi
+	if [ $isdef = 1 ]; then st=default
+	elif [ $inst = 1 ]; then st=installed
+	elif [ -f "$IN/$2" ] || [ -f "$IN/$2.zip" ]; then st=ready
+	else st=missing; fi
+	echo "$1|$2|$3|$4|$st"
+}
+
+cmd_list() {
+	seen=" "
+	while IFS='|' read -r dir _ _ core _; do
+		case "$dir" in ''|'#'*) continue ;; esac
+		[ -n "$core" ] || continue
+		safe "$core" || continue
+		name="${core%_libretro.so}"
+		row "$dir" "$core" "$name" 1
+		seen="$seen$dir/$core "
+	done < "$CORES_CONF"
+	[ -f "$CORELIST_CONF" ] || return 0
+	while IFS='|' read -r dir file name; do
+		case "$dir" in ''|'#'*) continue ;; esac
+		safe "$file" || continue
+		case "$seen" in *" $dir/$file "*) continue ;; esac
+		row "$dir" "$file" "$name" 0
+		seen="$seen$dir/$file "
+	done < "$CORELIST_CONF"
+}
+
+cmd_install() {
+	safe "$1" || { echo "bad core name" >&2; return 1; }
+	[ -f "$SD/$1" ] && return 0
+	if [ ! -f "$IN/$1" ] && [ ! -f "$IN/$1.zip" ]; then echo "not on the card: put $1 in the cores folder of ROMS" >&2; return 2; fi
+	mkdir -p "$SD" || return 1
+	if [ -f "$IN/$1" ]; then
+		cp "$IN/$1" "$SD/$1.part" && mv "$SD/$1.part" "$SD/$1" || { rm -f "$SD/$1.part"; echo "copy failed (card full?)" >&2; return 1; }
+	else
+		unzip -o -j -q "$IN/$1.zip" "$1" -d "$SD" >/dev/null 2>&1 || { echo "unzip failed" >&2; return 1; }
+		[ -f "$SD/$1" ] || { echo "$1 is not in that zip" >&2; return 1; }
+	fi
+	chmod 0755 "$SD/$1"
+}
+
+cmd_use() {
+	safe "$1" || return 1
+	if [ "$2" = builtin ]; then set_default "$1"; return; fi
+	safe "$2" || return 1
+	find_core "$2" >/dev/null || { echo "$2 is not installed" >&2; return 1; }
+	set_default "$1" "$2"
+}
+
+cmd_remove() {
+	safe "$1" || return 1
+	[ -f "$SD/$1" ] || return 0
+	rm -f "$SD/$1"
+	[ -f "$DEFS" ] || return 0
+	grep "|$1\$" "$DEFS" | while IFS='|' read -r d _; do set_default "$d"; done
+}
+
+cmd_default() {
+	safe "$1" || return 1
+	def="$(default_of "$1")"
+	if [ -n "$def" ] && p="$(find_core "$def")"; then echo "$p"; return 0; fi
+	while IFS='|' read -r dir _ _ core _; do
+		[ "$dir" = "$1" ] && [ -n "$core" ] && { echo "$CORE_DIR/$core"; return 0; }
+	done < "$CORES_CONF"
+	return 1
+}
+
+case "$1" in
+	list) cmd_list ;;
+	install) cmd_install "$2" ;;
+	use) cmd_use "$2" "$3" ;;
+	remove) cmd_remove "$2" ;;
+	find) safe "$2" && find_core "$2" ;;
+	default) cmd_default "$2" ;;
+	*) echo "usage: galla-coreinst list|install <file>|use <dir> <file|builtin>|remove <file>|find <file>|default <dir>" >&2; exit 2 ;;
+esac

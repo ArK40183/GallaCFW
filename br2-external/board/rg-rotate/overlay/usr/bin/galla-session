@@ -4,13 +4,10 @@ export HOME=/root
 CORES_CONF=/etc/galla/cores.conf
 CORE_DIR=/usr/lib/libretro
 
-# core_for <system dir>: print the core path from cores.conf (empty if unknown)
-core_for() {
-	while IFS='|' read -r dir _ _ core _; do
-		[ "$dir" = "$1" ] && { echo "$CORE_DIR/$core"; return 0; }
-	done < "$CORES_CONF"
-	return 1
-}
+# Cores: galla-coreinst (Applications > Core Installer) knows the built-in core per system, the cores installed from the card
+# and the default chosen for each system.
+core_for() { /usr/bin/galla-coreinst default "$1"; }
+find_core() { /usr/bin/galla-coreinst find "$1"; }
 mkdir -p /run/galla /root
 
 # percent -> dB for audio_volume, 20*log10(p/100). BusyBox awk here has no libm (no log()), so ln is a series:
@@ -113,7 +110,7 @@ while :; do
 		else
 			core="$(core_for "$sys")"
 			# a core picked in the launcher's Select menu (per game or folder) beats the system's default
-			[ -n "$ocore" ] && core="$CORE_DIR/$ocore"
+			[ -n "$ocore" ] && [ -n "$(find_core "$ocore")" ] && core="$(find_core "$ocore")"
 			if [ -z "$core" ] || [ ! -f "$core" ]; then
 				echo "no core for system '$sys' (looked for: $core)" >/run/galla/retroarch.log
 				sleep 3

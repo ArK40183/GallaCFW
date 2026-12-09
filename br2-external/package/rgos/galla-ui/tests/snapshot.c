@@ -106,6 +106,7 @@ int main(int argc, char **argv)
 	scr = S_MAIN; sp = 0; enter(S_FAVS, 0); snap("favs", 12);
 	scr = S_MAIN; sp = 0; enter(S_HIST, 0); snap("history", 12);
 	scr = S_MAIN; sp = 0; enter(S_APPS, 0); snap("apps", 12);
+	scr = S_MAIN; sp = 0; enter(S_COREINST, 0); snap("coreinst", 12);
 	scr = S_MAIN; sp = 0; enter(S_INFO, 0); snap("info", 12);
 	scr = S_MAIN; sp = 0; enter(S_ACTIVITY, 0); snap("activity", 12);
 	scr = S_MAIN; sp = 0; enter(S_SHOTS, 0); snap("shots_empty", 12);
@@ -115,6 +116,16 @@ int main(int argc, char **argv)
 	scr = S_MAIN; sp = 0; enter(S_THIRD, 0); snap("third", 12);
 	scr = S_MAIN; sp = 0; enter(S_CONFIG, 0); sel = 3; snap("config", 12);
 	scr = S_CONFIG; enter(S_CFGPAGE, 3); snap("cfgpage", 12);
+	snprintf(wst, sizeof(wst), "connected"); snprintf(wssid, sizeof(wssid), "HomeNet"); snprintf(wip, sizeof(wip), "192.168.1.42");
+	scr = S_CONFIG; sp = 1; enter(S_CFGPAGE, 2); snap("wifi_page", 12);
+	nwnets = 3;
+	snprintf(wnets[0].ssid, sizeof(wnets[0].ssid), "HomeNet");   wnets[0].sig = -45; wnets[0].secure = 1;
+	snprintf(wnets[1].ssid, sizeof(wnets[1].ssid), "CoffeeShop"); wnets[1].sig = -70; wnets[1].secure = 0;
+	snprintf(wnets[2].ssid, sizeof(wnets[2].ssid), "Neighbour 5G"); wnets[2].sig = -82; wnets[2].secure = 1;
+	enter(S_WIFI, 0); snap("wifi_list", 12);
+	wifi_pick(0); snprintf(kb_buf, sizeof(kb_buf), "hunter2!"); snap("wifi_password", 12); pw_kb = 0;
+	wpid = 1; wkind = WK_SCAN; snap("wifi_busy", 12); wpid = 0;
+	snprintf(wst, sizeof(wst), "off"); wssid[0] = wip[0] = 0; nwnets = 0; sp = 0;
 	scr = S_MAIN; sp = 0; enter(S_TESTER, 0);
 	held[BTN_DPAD_UP] = held[BTN_A_CODE] = held[BTN_L_CODE] = held[BTN_STA_CODE] = 1;
 	snap("tester", 12);
