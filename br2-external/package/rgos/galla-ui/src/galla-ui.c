@@ -1207,7 +1207,7 @@ static void run(const char *s, int sc, Col c, int x, int y, int bold, int a)
 	for (; *s;) {
 		int g = glyph_of(utf8_next(&s));
 		draw_glyph(g, x, y, sc, c, a);
-		if (bold) draw_glyph(g, x + sc, y, sc, c, a);
+		if (bold && !PXF_NOSMEAR(g)) draw_glyph(g, x + sc, y, sc, c, a);
 		x += (PXF_ADV + (bold ? 1 : 0)) * sc;
 	}
 }
