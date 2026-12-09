@@ -1347,8 +1347,6 @@ static void draw_background(float dt, float t)
 #define THEME_FILE GALLA_DIR "/colorscheme"
 #define RGUI_FILE  GALLA_DIR "/rgui-theme.cfg"
 
-static void rgui_save(void);
-
 static void theme_load(void)
 {
 	char v[32];
@@ -1359,7 +1357,6 @@ static void theme_load(void)
 			if (!strcasecmp(v, THEMES[i].name)) theme = i;
 	}
 	apply_palette();
-	rgui_save();
 }
 
 static void rgui_line(FILE *f, const char *key, int alpha, Col c)
@@ -1367,10 +1364,11 @@ static void rgui_line(FILE *f, const char *key, int alpha, Col c)
 	fprintf(f, "rgui_%s_color = \"0x%02X%02X%02X%02X\"\n", key, alpha, c.r, c.g, c.b);
 }
 
-/* every scheme, Crimson too, so the in-game menu (RetroArch's RGUI) always matches the launcher */
+/* Crimson leaves RetroArch's own menu colors alone, as before this setting existed */
 static void rgui_save(void)
 {
 	FILE *f;
+	if (!theme) { unlink(RGUI_FILE); return; }
 	if (!(f = fopen(RGUI_FILE, "w"))) return;
 	rgui_line(f, "entry_normal", 0xFF, K_DIM);
 	rgui_line(f, "entry_hover", 0xFF, K_WHITE);

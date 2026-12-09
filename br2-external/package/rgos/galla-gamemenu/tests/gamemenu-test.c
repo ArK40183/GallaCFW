@@ -1,5 +1,5 @@
-/* Off-device test for galla-gamemenu: includes the daemon with fake RetroArch I/O and replays pad events, checking the
- * commands RetroArch would receive. Run via tests/gamemenu-test.sh. */
+/* Off-device test for galla-gamemenu's state machine: includes the daemon with fake RetroArch I/O and replays pad
+ * events, checking the commands RetroArch would receive. Run via tests/gamemenu-test.sh. */
 #define GAMEMENU_TEST
 #include "../src/galla-gamemenu.c"
 
@@ -8,6 +8,8 @@ static char sent[4096];
 
 static int ra_pid(void) { return fake_pid; }
 static int ra_ready(int pid) { (void)pid; return fake_ready; }
+static int overlay_ok = 1;
+static int overlay_ready(void) { return overlay_ok; }
 static int ra_send(const char *c)
 {
 	if (fail_send) return -1;
@@ -18,49 +20,105 @@ static int ra_send(const char *c)
 static int failures;
 static void expect(const char *what, const char *want)
 {
-	char a[4096];
+	char a[4096], b[4096];
 	char *p;
-	snprintf(a, sizeof(a), "%s", sent);
+	/* newlines -> spaces so a failure prints on one line */
+	snprintf(a, sizeof(a), "%s", sent); snprintf(b, sizeof(b), "%s", want);
 	for (p = a; *p; p++) if (*p == '\n') *p = ' ';
-	if (strcmp(a, want)) { printf("FAIL %s\n   got:  [%s]\n   want: [%s]\n", what, a, want); failures++; }
+	if (strcmp(a, want ? b : "")) { printf("FAIL %s\n   got:  [%s]\n   want: [%s]\n", what, a, want); failures++; }
 	sent[0] = 0;
 }
 static void tap(int code) { on_key(code, 1); on_key(code, 0); }
-static void hold_with(int code) { on_key(BTN_MODE, 1); on_key(code, 1); on_key(code, 0); on_key(BTN_MODE, 0); }
 
 int main(void)
 {
-	tap(BTN_MODE);   expect("Menu tap opens the menu", "MENU_TOGGLE ");
-	tap(BTN_MODE);   expect("Menu tap again closes it (stateless toggle)", "MENU_TOGGLE ");
+	/* Menu tap: pause, then overlay screen 1 (Resume highlighted) */
+	tap(BTN_MODE);
+	expect("open", "PAUSE_TOGGLE OVERLAY_NEXT ");
+	if (!g.open || g.sel != IT_RESUME || g.shown != 1 || !g.paused) { puts("FAIL open state"); failures++; }
 
-	/* the pad's other buttons belong to RetroArch (and its menu): the daemon stays out of it */
-	tap(BTN_DPAD_DOWN); tap(BTN_EAST); tap(BTN_SOUTH); tap(BTN_START);
-	expect("other buttons are ignored", "");
+	tap(BTN_DPAD_DOWN);  expect("down to restart", "OVERLAY_NEXT ");
+	tap(BTN_DPAD_DOWN);  expect("down to quit", "OVERLAY_NEXT ");
+	tap(BTN_DPAD_DOWN);  expect("down at the end does nothing", "");
+	tap(BTN_DPAD_UP);    expect("up to restart: 3 steps round the ring", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_DPAD_UP);    expect("up to resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
+	tap(BTN_DPAD_UP);    expect("up at the top does nothing", "");
 
-	/* Menu is a hotkey modifier: Menu+Start / Menu+Select / Menu+A must not open the menu */
-	hold_with(BTN_START);   expect("Menu+Start is a hotkey", "");
-	hold_with(BTN_SELECT);  expect("Menu+Select is a hotkey", "");
-	hold_with(BTN_EAST);    expect("Menu+A is a hotkey", "");
-	tap(BTN_MODE);          expect("a plain tap after a chord works again", "MENU_TOGGLE ");
+	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	if (g.open || g.paused || g.shown != 0) { puts("FAIL closed state"); failures++; }
 
-	/* key repeat is ignored */
-	on_key(BTN_MODE, 1); on_key(BTN_MODE, 2); on_key(BTN_MODE, 0);
-	expect("repeat events do not toggle twice", "MENU_TOGGLE ");
+	/* open, Resume via A */
+	tap(BTN_MODE); sent[0] = 0;
+	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
-	/* RetroArch still loading: ignored */
-	fake_ready = 0; tap(BTN_MODE); expect("ignored while RetroArch loads", ""); fake_ready = 1;
+	/* Restart: RESET then close */
+	tap(BTN_MODE); tap(BTN_DPAD_DOWN); sent[0] = 0;
+	tap(BTN_START);      expect("Start on Restart", "RESET OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
-	/* failed FIFO write: nothing sent, nothing remembered */
-	fail_send = 1; tap(BTN_MODE); fail_send = 0;
-	expect("nothing sent when the FIFO is gone", "");
+	/* Quit */
+	tap(BTN_MODE); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); sent[0] = 0;
+	tap(BTN_EAST);       expect("A on Quit", "QUIT ");
 
-	/* a new RetroArch process drops a half-seen chord */
-	on_key(BTN_MODE, 1); on_key(BTN_START, 1);
+	/* RetroArch gone, new one started: state resets */
 	fake_pid = 2000;
-	tap(BTN_MODE);   expect("fresh game: clean state", "MENU_TOGGLE ");
+	tap(BTN_MODE);       expect("fresh game opens normally", "PAUSE_TOGGLE OVERLAY_NEXT ");
+	fake_pid = 3000;
+	if (g.open) { /* state belongs to pid 2000 until the next event */ }
+	tap(BTN_DPAD_DOWN);  expect("menu state dropped with the old game", "");
+	if (g.open || g.paused || g.shown) { puts("FAIL reset on new pid"); failures++; }
 
-	/* no game at all */
+	/* Menu is a hotkey modifier: Menu+Start must not open the menu */
+	on_key(BTN_MODE, 1); on_key(BTN_START, 1); on_key(BTN_START, 0); on_key(BTN_MODE, 0);
+	expect("Menu+Start is a hotkey", "");
+	if (g.open) { puts("FAIL chord opened menu"); failures++; }
+
+	/* Menu+A pauses in RetroArch itself; the next Menu tap must then not toggle pause a second time */
+	on_key(BTN_MODE, 1); on_key(BTN_EAST, 1); on_key(BTN_EAST, 0); on_key(BTN_MODE, 0);
+	expect("Menu+A passes through", "");
+	tap(BTN_MODE);       expect("open while already paused: only the overlay", "OVERLAY_NEXT ");
+	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+
+	/* Menu+A while our menu is up must keep the game paused behind it */
+	tap(BTN_MODE); sent[0] = 0;
+	on_key(BTN_MODE, 1); on_key(BTN_EAST, 1); on_key(BTN_EAST, 0); on_key(BTN_MODE, 0);
+	expect("Menu+A with menu open re-pauses", "PAUSE_TOGGLE ");
+	if (!g.paused || !g.open) { puts("FAIL menu+A with menu open"); failures++; }
+	tap(BTN_SOUTH); sent[0] = 0;
+
+	/* D-pad and A do nothing while the menu is closed */
+	tap(BTN_DPAD_DOWN); tap(BTN_EAST); tap(BTN_SOUTH);
+	expect("buttons ignored with menu closed", "");
+
+	/* Not ready (video not up): ignored; failed FIFO write leaves state alone */
+	fake_ready = 0; tap(BTN_MODE); expect("ignored while RetroArch loads", ""); fake_ready = 1;
+	fail_send = 1; tap(BTN_MODE); fail_send = 0;
+	if (g.open || g.paused) { puts("FAIL failed write changed state"); failures++; }
+	expect("nothing sent", "");
+
+	/* No game at all */
 	fake_pid = 0; tap(BTN_MODE); expect("no game running", "");
+
+	/* no rendered panel: the menu must not open (and so must not pause the game) */
+	overlay_ok = 0; tap(BTN_MODE); expect("no overlay, no menu", ""); overlay_ok = 1;
+	if (g.open || g.paused) { puts("FAIL opened without overlay"); failures++; }
+
+	/* renderer: every screen plus a cfg whose count matches the navigation */
+	{
+		char dir[] = "/tmp/gamemenu-test-XXXXXX", path[300], line[200];
+		FILE *f;
+		int n = 0;
+		if (!mkdtemp(dir) || render_overlay(dir, "A VERY LONG GAME TITLE THAT MUST BE CLIPPED")) { puts("FAIL render"); failures++; }
+		else {
+			snprintf(path, sizeof(path), "%s/gamemenu.cfg", dir);
+			if ((f = fopen(path, "r"))) { if (fgets(line, sizeof(line), f)) sscanf(line, "overlays = %d", &n); fclose(f); }
+			if (n != OVERLAYS) { printf("FAIL cfg overlays = %d, want %d\n", n, OVERLAYS); failures++; }
+			for (int i = 0; i < NITEMS; i++) {
+				snprintf(path, sizeof(path), "%s/%s.png", dir, ITEMS[i].file);
+				if (access(path, R_OK)) { printf("FAIL missing %s\n", path); failures++; }
+			}
+			if (getenv("GAMEMENU_KEEP")) printf("rendered into %s\n", dir);
+		}
+	}
 
 	puts(failures ? "gamemenu test: FAIL" : "gamemenu test: PASS");
 	return failures != 0;
