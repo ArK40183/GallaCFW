@@ -31,6 +31,21 @@ $c install nestopia_libretro.so 2>/dev/null; check "install missing fails" "$?" 
 $c install '../evil' 2>/dev/null; check "bad name rejected" "$?" "1"
 $c use snes nothere_libretro.so 2>/dev/null; check "use uninstalled fails" "$?" "1"
 check "find builtin" "$($c find fceumm_libretro.so)" "$t/lib/fceumm_libretro.so"
+
+# Every configured system must appear in the installer (its built-in core is
+# always listed); every optional catalog entry must refer to a configured system.
+repo_cores="$here/../../../../board/rg-rotate/overlay/etc/galla/cores.conf"
+if [ -f "$repo_cores" ]; then
+	CORES_CONF="$repo_cores" $c list >"$t/all-systems.list"
+	while IFS='|' read -r dir _ _ _ _; do
+		case "$dir" in ''|'#'*) continue ;; esac
+		if ! grep -q "^$dir|" "$t/all-systems.list"; then echo "FAIL installer missing system: $dir"; fail=1; fi
+	done < "$repo_cores"
+	while IFS='|' read -r dir _ _; do
+		case "$dir" in ''|'#'*) continue ;; esac
+		if ! grep -q "^$dir|" "$repo_cores"; then echo "FAIL orphan core catalog system: $dir"; fail=1; fi
+	done < "$here/../src/corelist.conf"
+fi
 if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
 	mkdir -p "$t/srv"
 	python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('nestopia_libretro.so','x'); z.close()" "$t/srv/nestopia_libretro.so.zip"

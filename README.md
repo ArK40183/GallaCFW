@@ -10,7 +10,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Fast boot:** the whole OS runs from RAM (initramfs inside the kernel `Image`); the boot logo shows as soon as the display driver is up.
 - **Zero-setup SD card:** first boot creates a FAT32 `ROMS` partition in the free space. Disks without a `GALLA` partition are never touched, so the internal eMMC is safe.
 - **Drop-in ROMs:** put games anywhere under `roms/`, at any depth. No fixed system folders ([ROMs](#roms)).
-- **20 systems out of the box:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, PICO-8 ([Cores](#cores)).
+- **21 systems out of the box:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, PICO-8, Sega Saturn ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
 - **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
@@ -50,8 +50,10 @@ Libretro cores are in `br2-external/package/emulators/galla-core-<name>/`, liste
 | NES / Famicom, Famicom Disk System | `.nes` `.unf` `.unif` `.fds` `.qd` | `fceumm_libretro.so` | `galla-core-fceumm` |
 | Super Nintendo | `.sfc` `.smc` `.swc` `.fig` | `snes9x_libretro.so` | `galla-core-snes9x` |
 | PC Engine / TurboGrafx-16, PC Engine CD | `.pce` `.sgx` `.cue` `.chd` | `mednafen_pce_fast_libretro.so` | `galla-core-pce` |
-| Atari 2600 | `.a26` `.bin` | `stella2014_libretro.so` | `galla-core-stella` |\n| PICO-8 (FAKE-08) | `.p8` `.png` | `fake08_libretro.so` | `galla-core-fake08` |
+| Atari 2600 | `.a26` `.bin` | `stella2014_libretro.so` | `galla-core-stella` |
+| PICO-8 (FAKE-08) | `.p8` `.png` | `fake08_libretro.so` | `galla-core-fake08` |
 | PlayStation | `.cue` `.chd` `.pbp` `.iso` `.m3u` | `pcsx_rearmed_libretro.so` | `galla-core-pcsx-rearmed` |
+| Sega Saturn | `.cue` `.chd` `.iso` `.ccd` `.mds` `.bin` `.m3u` `.zip` | `yabause_libretro.so` | `galla-core-yabause` |
 | Game Boy / Color | `.gb` `.gbc` | `gambatte_libretro.so` | `galla-core-gambatte` |
 | Game Boy Advance | `.gba` | `mgba_libretro.so` | `galla-core-mgba` |
 | Mega Drive, Master System, Game Gear, SG-1000, Sega CD | `.md` `.gen` `.smd` `.bin` `.sms` `.gg` `.sg` `.cue` `.chd` `.iso` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
@@ -62,13 +64,13 @@ Libretro cores are in `br2-external/package/emulators/galla-core-<name>/`, liste
 To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`, set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
 
 The Core choice in the options menu lists every core named in `cores.conf`, whatever the system.
-The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk`; bump it to update the core. PICO-8 cartridges go in `ROMS:/roms/pico8/` (or any folder named `pico8`); FAKE-08 supports `.p8` and cartridge `.png` files. FAKE-08 is a compatibility implementation, not the official PICO-8 runtime.
+Core source revisions are pinned in each `galla-core-*.mk`; bump the revision there to update a core. Yabause is software-rendered and Saturn performance varies substantially by game and device. PICO-8 cartridges go in `ROMS:/roms/pico8/` (or any folder named `pico8`); FAKE-08 supports `.p8` and cartridge `.png` files. FAKE-08 is a compatibility implementation, not the official PICO-8 runtime.
 
 ### Core Installer
 
-Each system ships with one core. **Applications > Core Installer** lists those and the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`; add a line to offer another core). Cores are installed from the card (Wi-Fi is for the network features, not for downloading cores):
+Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/overlay/etc/galla/cores.conf`, plus the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
 
-1. Copy the core to `ROMS:/cores/` from a PC: `<core>_libretro.so`, or the zip from the libretro buildbot (`https://buildbot.libretro.com/nightly/linux/aarch64/latest/`). It must be a 64-bit ARM Linux build.
+1. Copy `<core>_libretro.so` or its buildbot zip from a PC into `ROMS:/cores/` (`https://buildbot.libretro.com/nightly/linux/aarch64/latest/`). It must be a 64-bit ARM Linux build.
 2. Open the installer. The row says **Ready**; **A** installs it into `ROMS:/galla/cores/` (it survives OS updates).
 3. **A** on an installed row makes it that system's default (`ROMS:/galla/core-defaults`); **A** on the built-in row switches back. **X** removes an installed core.
 
@@ -88,6 +90,7 @@ GallaOS ships no BIOS. Copy yours into `ROMS:/bios/` (RetroArch's system directo
 | Game Boy Advance | `gba_bios.bin` | optional (a built-in replacement is used) |
 | Famicom Disk System | `disksys.rom` | **required** for `.fds` games |
 | PlayStation | `scph5501.bin`, `scph5500.bin`, `scph5502.bin` | optional (a built-in replacement is used, but a real BIOS is more compatible) |
+| Sega Saturn | `saturn_bios.bin` | optional (recommended; improves compatibility) |
 | PC Engine CD | `syscard3.pce` | **required** (other System Card versions work if you name the file this) |
 
 Without a required BIOS the launcher shows a "BIOS file needed" box. **Information > BIOS Files** lists every file as `OK`, `Missing` or `Optional`. Optional boot ROMs are used only if the core's own option for them is on.

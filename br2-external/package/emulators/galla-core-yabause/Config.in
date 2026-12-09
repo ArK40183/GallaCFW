@@ -1,0 +1,5 @@
+config BR2_PACKAGE_GALLA_CORE_YABAUSE
+	bool "galla-core-yabause"
+	depends on BR2_INSTALL_LIBSTDCPP
+	help
+	  Software-rendered Sega Saturn Libretro core (Yabause).

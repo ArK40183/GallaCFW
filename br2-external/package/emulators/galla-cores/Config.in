@@ -15,5 +15,6 @@ source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-pce/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-stella/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-fake08/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-pcsx-rearmed/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-yabause/Config.in"
 
 endmenu
