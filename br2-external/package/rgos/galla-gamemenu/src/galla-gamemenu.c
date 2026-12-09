@@ -386,13 +386,16 @@ static int write_exit_frame(const char *dir, int frame, const char *title)
 	char path[300], name[32];
 	int offset = (PANEL_W + 4) * frame / EXIT_FRAMES;
 
-	paint(-1, title);
+	/* Keep the default Resume row highlighted during the close animation. Repainting
+	 * an unselected list here made the menu appear to jump vertically as it closed. */
+	paint(IT_RESUME, title);
 	memcpy(source, canvas, sizeof(source));
 	memset(canvas, 0, sizeof(canvas));
 	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);
+	/* Slide left with a fixed vertical origin. */
 	for (int y = 0; y < LOGICAL; y++)
-		for (int x = offset; x < PANEL_W + 3 + offset && x < LOGICAL; x++) {
-			int sx = x - offset;
+		for (int x = 0; x < PANEL_W + 3 - offset && x < LOGICAL; x++) {
+			int sx = x + offset;
 			if (sx < PANEL_W + 3)
 				memcpy(canvas + (y * LOGICAL + x) * 4, source + (y * LOGICAL + sx) * 4, 4);
 		}
