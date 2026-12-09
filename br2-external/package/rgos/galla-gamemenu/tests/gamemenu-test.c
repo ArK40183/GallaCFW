@@ -101,6 +101,21 @@ int main(void)
 	on_key(BTN_START, 0);
 	expect("armed key is dropped when the menu closes another way", "");
 
+	/* Every D-pad direction is navigation-only: neither its press nor release
+	 * may trigger the B/close action, even if a button action was armed earlier. */
+	tap(BTN_MODE); sent[0] = 0;
+	on_key(BTN_DPAD_DOWN, 1); sent[0] = 0;
+	on_key(BTN_DPAD_DOWN, 0);
+	expect("D-pad down release cannot close the menu", "");
+	on_key(BTN_DPAD_UP, 1); sent[0] = 0;
+	on_key(BTN_DPAD_UP, 0);
+	expect("D-pad up release cannot close the menu", "");
+	on_key(BTN_DPAD_LEFT, 1); on_key(BTN_DPAD_LEFT, 0);
+	on_key(BTN_DPAD_RIGHT, 1); on_key(BTN_DPAD_RIGHT, 0);
+	expect("D-pad left/right cannot close the menu", "");
+	if (!g.open || !g.paused) { puts("FAIL D-pad dismissed menu"); failures++; }
+	tap(BTN_SOUTH); sent[0] = 0;
+
 	/* holding the D-pad scrolls (no wrap); other held keys do not repeat */
 	tap(BTN_MODE); sent[0] = 0;
 	on_key(BTN_DPAD_DOWN, 1); sent[0] = 0;

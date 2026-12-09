@@ -725,6 +725,12 @@ static void menu_pick(void)
  * The pad is not grabbed, so RetroArch sees every button too. Picking on the press would unpause the game while the
  * button is still down, and the game would take that A/B/Start as its own input (Mario jumps when you hit Resume).
  * So A, Start and B only arm on press and act on release; the D-pad acts at once, since the game is paused. */
+static int is_dpad_code(int code)
+{
+	return code == BTN_DPAD_UP || code == BTN_DPAD_DOWN ||
+	       code == BTN_DPAD_LEFT || code == BTN_DPAD_RIGHT;
+}
+
 static void on_key(int code, int value)
 {
 	if (!game_sync()) {
@@ -732,13 +738,18 @@ static void on_key(int code, int value)
 		return;
 	}
 
-	if (value == 2) {                        /* holding the D-pad scrolls; nothing else repeats */
-		if (g.open && !g.menu_down) {
+	/* D-pad events are navigation only. Handle every direction here, including
+	 * releases, so they can never fall through to the armed-button action below
+	 * (which is reserved for A/Start/B) and accidentally dismiss the menu. */
+	if (is_dpad_code(code)) {
+		if (g.open && !g.menu_down && value != 0) {
 			if (code == BTN_DPAD_UP) menu_move(-1);
 			else if (code == BTN_DPAD_DOWN) menu_move(1);
 		}
 		return;
 	}
+
+	if (value == 2) return;                 /* no non-D-pad button repeats */
 
 	if (code == BTN_MODE) {
 		if (value) { g.menu_down = 1; g.chord = 0; }
