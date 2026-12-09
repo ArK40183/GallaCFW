@@ -129,7 +129,7 @@ setup() {
 	# mounted yet when the boot code drew it, so swap the user's picture in now
 	if [ -f "$MNT/galla/logo" ] && [ -f "$MNT/galla/bootlogo.ppm" ]; then
 		read -r lm < "$MNT/galla/logo"
-		[ "$lm" = Custom ] && /usr/bin/galla-display custom >/dev/null 2>&1 &
+		# Custom boot-logo drawing is disabled while diagnosing fb0 corruption.
 	fi
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
