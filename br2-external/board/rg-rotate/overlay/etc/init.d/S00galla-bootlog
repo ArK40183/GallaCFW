@@ -1,5 +1,0 @@
-#!/bin/sh
-case "$1" in
-  start) /usr/bin/galla-bootlog run >/dev/null 2>&1 & ;;
-esac
-exit 0

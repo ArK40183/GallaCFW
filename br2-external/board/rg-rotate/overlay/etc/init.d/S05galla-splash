@@ -1,4 +1,5 @@
 #!/bin/sh
-# Boot splash disabled during display bring-up diagnostics.
-# galla-display writes directly to fb0 and can corrupt the panel before KMS/DRM starts.
+case "$1" in
+  start) /usr/bin/galla-display & ;;
+esac
 exit 0

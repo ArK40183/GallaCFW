@@ -46,7 +46,7 @@ set_default() {  # <dir> [file]
 row() {  # <dir> <file> <name> <builtin>
 	if [ "$4" = 1 ]; then [ -f "$CORE_DIR/$2" ] && inst=1 || inst=0; else [ -f "$SD/$2" ] && inst=1 || inst=0; fi
 	def="$(default_of "$1")"
-	if [ -n "$def" ]; then [ "$def" = "$2" ] && isdef=1 || isdef=0; elif [ "$4" = 1 ] && [ $inst = 0 ]; then isdef=0; else isdef=$4; fi   # built-in core not installed (Flycast): offered, not default
+	if [ -n "$def" ]; then [ "$def" = "$2" ] && isdef=1 || isdef=0; elif [ "$4" = 1 ] && [ $inst = 0 ]; then isdef=0; else isdef=$4; fi   # built-in core not installed: offered, not default
 	if [ $isdef = 1 ]; then st=default
 	elif [ $inst = 1 ]; then st=installed
 	elif [ -f "$IN/$2" ] || [ -f "$IN/$2.zip" ]; then st=ready

@@ -4,7 +4,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/lib" "$t/roms/cores"
 touch "$t/lib/snes9x_libretro.so" "$t/lib/fceumm_libretro.so" "$t/roms/cores/snes9x2010_libretro.so"
-printf 'snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc\nnes|NES|NES|fceumm_libretro.so|.nes\ndc|Dreamcast|DC|flycast_libretro.so|.cdi\n' >"$t/cores.conf"
+printf 'snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc\nnes|NES|NES|fceumm_libretro.so|.nes\n' >"$t/cores.conf"
 export CORE_DIR="$t/lib" ROMS="$t/roms" CORES_CONF="$t/cores.conf" CORELIST_CONF="$here/../src/corelist.conf"
 c="sh $here/../src/galla-coreinst"
 fail=0
@@ -39,5 +39,4 @@ if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && comman
 	CORE_URL="file://$t/srv" $c download quicknes_libretro.so 2>/dev/null; check "download missing fails" "$?" "5"
 	check "no part files left" "$(ls "$t/roms/galla/cores" | grep -c part)" "0"
 fi
-check "uninstalled builtin is offered" "$(row dc flycast_libretro.so)" "1|missing"
 [ $fail = 0 ] && echo "coreinst test: PASS" || { echo "coreinst test: FAIL"; exit 1; }

@@ -178,35 +178,11 @@ static void fb_close(struct fbi *f)
 	close(f->fd);
 }
 
-static unsigned channel(unsigned value, struct fb_bitfield field)
-{
-	if (!field.length) return 0;
-	unsigned max = field.length >= 32 ? 0xffffffffu : ((1u << field.length) - 1u);
-	return (((value * max + 127u) / 255u) << field.offset);
-}
-
 static unsigned pack(const struct fb_var_screeninfo *v, unsigned r, unsigned g, unsigned b)
 {
-	return channel(r, v->red) | channel(g, v->green) | channel(b, v->blue);
-}
-
-/* Write using the actual fbdev pixel depth and pitch. Some panel drivers expose
- * RGB565 while others expose 24/32-bit XRGB; never assume 4 bytes per pixel. */
-static void fb_pixel(struct fbi *f, int x, int y, unsigned pixel)
-{
-	if (x < 0 || y < 0 || x >= (int)f->var.xres || y >= (int)f->var.yres) return;
-	unsigned bytes = (f->var.bits_per_pixel + 7u) / 8u;
-	size_t off = (size_t)(y + f->var.yoffset) * f->fix.line_length +
-	            (size_t)(x + f->var.xoffset) * bytes;
-	if (off > f->fix.smem_len || bytes > f->fix.smem_len - off) return;
-	memcpy(f->map + off, &pixel, bytes);
-}
-
-static int fb_format_supported(const struct fbi *f)
-{
-	return (f->var.bits_per_pixel == 16 || f->var.bits_per_pixel == 24 ||
-	        f->var.bits_per_pixel == 32) && f->fix.line_length > 0 &&
-	       f->fix.smem_len > 0;
+	return ((r >> (8 - v->red.length)) << v->red.offset) |
+	       ((g >> (8 - v->green.length)) << v->green.offset) |
+	       ((b >> (8 - v->blue.length)) << v->blue.offset);
 }
 
 static void put_rect(struct fbi *f, int x, int y, int w, int h, unsigned r, unsigned g, unsigned b)
@@ -215,8 +191,13 @@ static void put_rect(struct fbi *f, int x, int y, int w, int h, unsigned r, unsi
 	int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
 	int x1 = x + w < (int)f->var.xres ? x + w : (int)f->var.xres;
 	int y1 = y + h < (int)f->var.yres ? y + h : (int)f->var.yres;
-	for (int j = y0; j < y1; j++)
-		for (int i = x0; i < x1; i++) fb_pixel(f, i, j, px);
+
+	/* clip on all four edges: a negative x/y would otherwise write before the mapping */
+	for (int j = y0; j < y1; j++) {
+		unsigned *row = (unsigned *)(f->map + (size_t)j * f->fix.line_length);
+		for (int i = x0; i < x1; i++)
+			row[i] = px;
+	}
 }
 
 /* black borders, then src (sw x sh) nearest-neighbour scaled by the largest whole number that fits */
@@ -225,42 +206,50 @@ static void blit(struct fbi *f, const Rgb *src, int sw, int sh)
 	int xres = (int)f->var.xres, yres = (int)f->var.yres;
 	int S = xres / sw < yres / sh ? xres / sw : yres / sh;
 	if (S < 1) S = 1;
-	int xoff = (xres - sw * S) / 2, yoff = (yres - sh * S) / 2;
+	int xoff = (xres - sw * S) / 2, yoff = (yres - sh * S) / 2, cols = sw * S;
+	unsigned *row = malloc((size_t)cols * 4);
+	if (xoff < 0) xoff = 0;
+	if (yoff < 0) yoff = 0;
+	if (xoff + cols > xres) cols = xres - xoff;
+	if (!row) return;
+
 	memset(f->map, 0, f->fix.smem_len);
 	for (int y = 0; y < sh; y++) {
+		unsigned *d = row;
 		for (int x = 0; x < sw; x++) {
 			unsigned px = pack(&f->var, src[y * sw + x].r, src[y * sw + x].g, src[y * sw + x].b);
-			for (int ky = 0; ky < S; ky++)
-				for (int kx = 0; kx < S; kx++)
-					fb_pixel(f, xoff + x * S + kx, yoff + y * S + ky, px);
+			for (int k = 0; k < S; k++) *d++ = px;
+		}
+		for (int k = 0; k < S; k++) {
+			int dy = yoff + y * S + k;
+			if (dy >= yres) break;
+			memcpy(f->map + (size_t)dy * f->fix.line_length + (size_t)xoff * 4, row, (size_t)cols * 4);
 		}
 	}
+	free(row);
 }
 
 static int logo(int custom)
 {
 	struct fbi f;
-	Rgb *img = NULL;
+	Rgb *img;
 	int w = LW, h = LH;
 
 	/* custom: swap in the user's picture; if it is missing or not a valid PPM keep whatever is on screen */
 	if (custom && !(img = load_ppm(CUSTOM_LOGO, &w, &h))) return 0;
 	if (fb_open(&f, 1000) < 0) return -1;      /* up to ~20s for the display driver */
-	if (!fb_format_supported(&f)) {
-		fprintf(stderr, "galla-display: unsupported framebuffer format: %u bpp, pitch %u\n",
-		        f.var.bits_per_pixel, f.fix.line_length);
+	if (f.var.bits_per_pixel != 32) {
+		memset(f.map, 0, f.fix.smem_len);
+		fprintf(stderr, "galla-display: %u bpp not supported, blank screen\n", f.var.bits_per_pixel);
 		fb_close(&f);
-		return 1;
+		return 0;
 	}
 	quiet_console();
 	if (!custom) img = load_ppm(LOGO_FILE, &w, &h);
 	if (!img) { draw_logo(); img = canvas; w = LW; h = LH; }
 	blit(&f, img, w, h);
 	if (img != canvas) free(img);
-	fprintf(stderr, "galla-display: %ux%u, %u bpp, pitch %u, RGB %u:%u/%u:%u/%u:%u\n",
-	        f.var.xres, f.var.yres, f.var.bits_per_pixel, f.fix.line_length,
-	        f.var.red.offset, f.var.red.length, f.var.green.offset, f.var.green.length,
-	        f.var.blue.offset, f.var.blue.length);
+	fprintf(stderr, "galla-display: %ux%u logo up\n", f.var.xres, f.var.yres);
 	fb_close(&f);
 	return 0;
 }
@@ -306,7 +295,7 @@ static int bar(const char *arg)
 	if (pct < 0) pct = 0;
 	if (pct > 100) pct = 100;
 	if (fb_open(&f, 250) < 0) return 1;
-	if (!fb_format_supported(&f)) { fb_close(&f); return 1; }
+	if (f.var.bits_per_pixel != 32) { fb_close(&f); return 1; }
 
 	int w = (int)f.var.xres / 2, h = (int)f.var.yres / 40, bw = 2;
 	if (h < 8) h = 8;
