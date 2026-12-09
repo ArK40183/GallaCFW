@@ -44,16 +44,16 @@ int main(void)
 	tap(BTN_DPAD_UP);    expect("up to resume: one step", "OVERLAY_NEXT ");
 	tap(BTN_DPAD_UP);    expect("up at the top does nothing", "");
 
-	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_SOUTH);      expect("B resumes: slide menu left, hide overlay, unpause", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 	if (g.open || g.paused || g.shown != 0) { puts("FAIL closed state"); failures++; }
 
 	/* open, Resume via A */
 	tap(BTN_MODE); sent[0] = 0;
-	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Restart: RESET then close */
 	tap(BTN_MODE); tap(BTN_DPAD_DOWN); sent[0] = 0;
-	tap(BTN_START);      expect("Start on Restart", "RESET OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_START);      expect("Start on Restart", "RESET OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Quit */
 	tap(BTN_MODE); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); sent[0] = 0;
@@ -76,7 +76,7 @@ int main(void)
 	on_key(BTN_MODE, 1); on_key(BTN_EAST, 1); on_key(BTN_EAST, 0); on_key(BTN_MODE, 0);
 	expect("Menu+A passes through", "");
 	tap(BTN_MODE);       expect("open while already paused: only the overlay", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT ");
-	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Menu+A while our menu is up must keep the game paused behind it */
 	tap(BTN_MODE); sent[0] = 0;
@@ -115,6 +115,10 @@ int main(void)
 			for (int i = 0; i < NITEMS; i++) {
 				snprintf(path, sizeof(path), "%s/%s.png", dir, ITEMS[i].file);
 				if (access(path, R_OK)) { printf("FAIL missing %s\n", path); failures++; }
+			}
+			for (int i = 1; i <= EXIT_FRAMES; i++) {
+				snprintf(path, sizeof(path), "%s/exit%d.png", dir, i);
+				if (access(path, R_OK)) { printf("FAIL missing slide frame %s\n", path); failures++; }
 			}
 			if (getenv("GAMEMENU_KEEP")) printf("rendered into %s\n", dir);
 		}

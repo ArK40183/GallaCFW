@@ -50,7 +50,10 @@
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
 enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
-#define OVERLAYS  (1 + NITEMS)   /* screens in gamemenu.cfg: 0 = hidden, 1 + item = that item highlighted */
+#define EXIT_FRAMES 5
+#define MENU_SCREENS (1 + NITEMS)
+#define EXIT_START MENU_SCREENS
+#define OVERLAYS (MENU_SCREENS + EXIT_FRAMES) /* hidden, menu selections, then slide-out frames */
 
 static const struct { const char *file, *label; } ITEMS[NITEMS] = {
 	[IT_RESUME]  = { "resume",  "Resume" },
@@ -374,6 +377,33 @@ static int write_screen(const char *dir, const char *name, int selected, const c
 	return write_png(path, big, LOGICAL * SCALE, LOGICAL * SCALE);
 }
 
+/* Render the panel moving left while keeping the game's dimming layer stationary.  Each frame is
+ * a complete overlay image: the dim layer covers the whole screen and the panel pixels are shifted. */
+static int write_exit_frame(const char *dir, int frame, const char *title)
+{
+	static uint8_t source[LOGICAL * LOGICAL * 4];
+	static uint8_t big[LOGICAL * SCALE * LOGICAL * SCALE * 4];
+	char path[300], name[32];
+	int offset = (PANEL_W + 4) * frame / EXIT_FRAMES;
+
+	paint(-1, title);
+	memcpy(source, canvas, sizeof(source));
+	memset(canvas, 0, sizeof(canvas));
+	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);
+	for (int y = 0; y < LOGICAL; y++)
+		for (int x = offset; x < PANEL_W + 3 + offset && x < LOGICAL; x++) {
+			int sx = x - offset;
+			if (sx < PANEL_W + 3)
+				memcpy(canvas + (y * LOGICAL + x) * 4, source + (y * LOGICAL + sx) * 4, 4);
+		}
+	for (int y = 0; y < LOGICAL * SCALE; y++)
+		for (int x = 0; x < LOGICAL * SCALE; x++)
+			memcpy(big + (y * LOGICAL * SCALE + x) * 4, canvas + ((y / SCALE) * LOGICAL + x / SCALE) * 4, 4);
+	snprintf(name, sizeof(name), "exit%d", frame);
+	snprintf(path, sizeof(path), "%s/%s.png", dir, name);
+	return write_png(path, big, LOGICAL * SCALE, LOGICAL * SCALE);
+}
+
 /* Draws every screen into dir and writes gamemenu.cfg last, so its presence means the set is complete. */
 static int render_overlay(const char *dir, const char *title)
 {
@@ -389,13 +419,18 @@ static int render_overlay(const char *dir, const char *title)
 	if (!write_png(tmp, blank, 16, 16)) return -1;
 	for (int i = 0; i < NITEMS; i++)
 		if (!write_screen(dir, ITEMS[i].file, i, title)) return -1;
+	for (int i = 1; i <= EXIT_FRAMES; i++)
+		if (!write_exit_frame(dir, i, title)) return -1;
 
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	if (!(f = fopen(tmp, "w"))) return -1;
 	fprintf(f, "overlays = %d\n\n", OVERLAYS);
 	for (int i = 0; i < OVERLAYS; i++) {
-		/* Keep the hidden screen at zero, then order visible screens Quit -> Restart -> Resume. */
-		const char *n = i ? ITEMS[NITEMS - i].file : "hidden";
+		/* Hidden first, then menu choices in reverse selection order, then slide-out frames. */
+		char n[32];
+		if (i == 0) snprintf(n, sizeof(n), "hidden");
+		else if (i < MENU_SCREENS) snprintf(n, sizeof(n), "%s", ITEMS[NITEMS - i].file);
+		else snprintf(n, sizeof(n), "exit%d", i - EXIT_START + 1);
 		fprintf(f, "overlay%d_overlay = \"%s.png\"\noverlay%d_name = \"%s\"\noverlay%d_full_screen = true\noverlay%d_descs = 0\n\n",
 			i, n, i, n, i, i);
 	}
@@ -491,6 +526,17 @@ static int overlay_to(int screen)
 	return 0;
 }
 
+/* Keep selection navigation on the original four-screen ring; slide frames are only used on close. */
+static int overlay_to_menu(int screen)
+{
+	int steps = (screen - g.shown + MENU_SCREENS) % MENU_SCREENS;
+	while (steps--) {
+		if (ra_send("OVERLAY_NEXT\n")) return -1;
+		g.shown = (g.shown + 1) % MENU_SCREENS;
+	}
+	return 0;
+}
+
 static int set_paused(int want)
 {
 	if (g.paused == want) return 0;
@@ -509,12 +555,19 @@ static void menu_open(void)
 	if (!overlay_ready() || set_paused(1)) return;
 	g.sel = IT_RESUME;
 	g.open = 1;
-	overlay_to(overlay_for_selection(g.sel));
+	overlay_to_menu(overlay_for_selection(g.sel));
 }
 
 static void menu_close(void)
 {
-	overlay_to(0);
+	/* Step through pre-rendered frames so the panel slides completely off the left edge
+	 * instead of vanishing. The final OVERLAY_NEXT lands on the hidden screen. */
+	/* Route to the Resume screen immediately before exit frame 1 in cfg order. */
+	if (overlay_to(3)) return;
+	for (int i = 0; i < EXIT_FRAMES + 1; i++) {
+		if (ra_send("OVERLAY_NEXT\n")) break;
+		g.shown = (g.shown + 1) % OVERLAYS;
+	}
 	set_paused(0);
 	g.open = 0;
 }
@@ -525,7 +578,7 @@ static void menu_move(int dir)
 
 	if (sel < 0 || sel >= NITEMS) return;   /* no wrap: going past the ends would flash the empty screen */
 	g.sel = sel;
-	overlay_to(overlay_for_selection(g.sel));
+	overlay_to_menu(overlay_for_selection(g.sel));
 }
 
 static void menu_pick(void)
