@@ -16,7 +16,7 @@
  *                      screen is showing and steps forward as many times as needed.
  *
  * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
- * (header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
+ * (gradient background and embers, header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
  * and writes the screens and the overlay cfg. galla-session runs it before every game, so the menu follows the item table and shows the game's name.
  * Add an entry to ITEMS (and a case in menu_pick) and the panel, the screen count and the navigation follow.
  * The pad is read from evdev without grabbing it, so the launcher, RetroArch and this all see the same events.
@@ -278,6 +278,36 @@ static void draw_footer(const Hint *h, int n)
 	draw_hints(h, n, MARGIN, FOOT_Y);
 }
 
+/* GallaUI's background: a black-to-accent diagonal gradient (bright top-left), ordered-dithered into a 6-color ramp,
+ * with its drifting embers frozen in place (a still frame: an overlay cannot animate). The gradient is sampled over
+ * the full 240-wide screen, so the panel shows the same left slice the launcher does. */
+static void backdrop(void)
+{
+	static const Rgb ramp[6] = {
+		{ 6, 0, 2 }, { 24, 2, 7 }, { 46, 4, 12 }, { 76, 8, 18 }, { 112, 12, 26 }, { 150, 18, 34 },
+	};
+	static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+	uint32_t seed = 0x2545F491u;
+
+	for (int y = 0; y < LOGICAL; y++)
+		for (int x = 0; x < PANEL_W; x++) {
+			float f = 1.f - (x * 0.85f + y) / (LOGICAL * 0.85f + LOGICAL) * 1.55f;
+			float v = clampf(f, 0.f, 1.f) * 5.f;
+			int lv = (int)v;
+
+			if (lv < 5 && (v - lv) * 16.f > bayer[y & 3][x & 3] + 0.5f) lv++;
+			put(x, y, tint(ramp[lv]), 246);
+		}
+	for (int i = 0; i < 22; i++) {   /* embers: fixed positions from a fixed seed, so every render is identical */
+		int x, y, sz;
+
+		seed = seed * 1664525u + 1013904223u; x = (seed >> 8) % PANEL_W;
+		seed = seed * 1664525u + 1013904223u; y = (seed >> 8) % LOGICAL;
+		seed = seed * 1664525u + 1013904223u; sz = 1 + ((seed >> 8) % 5 == 0);
+		if (x < PANEL_W - 4) rect_a(x, y, sz, sz, i & 1 ? K_REDL : K_RED, sz > 1 ? 110 : 80);
+	}
+}
+
 static void paint(int selected, const char *title)
 {
 	static const Hint hints[] = { { "A", "Select" }, { "B", "Resume" } };
@@ -285,7 +315,7 @@ static void paint(int selected, const char *title)
 	memset(canvas, 0, sizeof(canvas));
 	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);          /* dim the paused game */
 	rect_a(PANEL_W, 0, 3, LOGICAL, K_BLACK, 120);          /* panel's drop shadow onto the game */
-	rect_a(0, 0, PANEL_W, LOGICAL, K_BLACK, 244);          /* panel */
+	backdrop();                                            /* panel: GallaUI's dithered gradient + embers */
 	rect(PANEL_W - 2, 0, 1, LOGICAL, K_REDM);              /* accent edge, as the header rule */
 	rect(PANEL_W - 1, 0, 1, LOGICAL, K_BLACK);
 	draw_header(title);
