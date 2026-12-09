@@ -1,6 +1,6 @@
 # GallaOS (GallaCFW)
 
-Minimal Buildroot-based Linux emulation distribution for the Anbernic RG Rotate (Unisoc UMS512/T618).
+Minimal Buildroot-based Linux custom firmware for the Anbernic RG Rotate (Unisoc UMS512/T618).
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd) (branch `rg-rotate`,
 `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by [`beebono/rg-rotate-linux`](https://github.com/beebono/rg-rotate-linux).
@@ -10,7 +10,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Fast boot:** the whole OS runs from RAM (initramfs inside the kernel `Image`); the boot logo shows as soon as the display driver is up.
 - **Zero-setup SD card:** first boot creates a FAT32 `ROMS` partition in the free space. Disks without a `GALLA` partition are never touched, so the internal eMMC is safe.
 - **Drop-in ROMs:** put games anywhere under `roms/`, at any depth. No fixed system folders ([ROMs](#roms)).
-- **19 systems out of the box:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color ([Cores](#cores)).
+- **19 systems out of the box, plus Dreamcast via a downloadable core:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
 - **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
@@ -56,6 +56,7 @@ Libretro cores are in `br2-external/package/emulators/galla-core-<name>/`, liste
 | Game Boy Advance | `.gba` | `mgba_libretro.so` | `galla-core-mgba` |
 | Mega Drive, Master System, Game Gear, SG-1000, Sega CD | `.md` `.gen` `.smd` `.bin` `.sms` `.gg` `.sg` `.cue` `.chd` `.iso` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 | WonderSwan / Color | `.ws` `.pc2` `.wsc` | `mednafen_wswan_libretro.so` | `galla-core-wswan` |
+| Dreamcast | `.cdi` `.gdi` `.chd` `.cue` `.m3u` | `flycast_libretro.so` | not built in: **Applications > Core Installer** downloads it over Wi-Fi (or copy it to `ROMS:/cores/`). Optional BIOS in `bios/dc/` |
 
 `board/rg-rotate/overlay/etc/galla/cores.conf` is the single map the launcher and `galla-session` read, one system per line:
 `system folder name | menu name | tag | core | extensions`. The folder name is what the launcher matches against folders in a path.
@@ -63,6 +64,16 @@ To add a system: copy a `galla-core-*` directory, source its `Config.in` from `g
 
 The Core choice in the options menu lists every core named in `cores.conf`, whatever the system.
 The gambatte package is pinned to a commit hash in `galla-core-gambatte.mk`; bump it to update the core.
+
+### Core Installer
+
+Each system ships with one core. **Applications > Core Installer** lists those and the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`; add a line to offer another core). Cores are installed from the card (Wi-Fi is for the network features, not for downloading cores):
+
+1. Copy the core to `ROMS:/cores/` from a PC: `<core>_libretro.so`, or the zip from the libretro buildbot (`https://buildbot.libretro.com/nightly/linux/aarch64/latest/`). It must be a 64-bit ARM Linux build.
+2. Open the installer. The row says **Ready**; **A** installs it into `ROMS:/galla/cores/` (it survives OS updates).
+3. **A** on an installed row makes it that system's default (`ROMS:/galla/core-defaults`); **A** on the built-in row switches back. **X** removes an installed core.
+
+Installed cores also appear in the **Core** choice of a game's or folder's options menu. The work is done by the `galla-coreinst` package (`/usr/bin/galla-coreinst`, a shell tool the launcher and `galla-session` both call; test: `package/rgos/galla-coreinst/tests/coreinst-test.sh`). Zip install needs BusyBox `unzip`; copy the `.so` out of the zip if that is missing. BIOS needs are per system, not per core (see below).
 
 ### BIOS files
 
@@ -91,7 +102,7 @@ Pixel-art, MustardOS-style frontend in red and black (SDL2 software renderer, dr
 | Explore Content | **Browse Folders**, All Games, then one entry per system that has games (plus Unknown) |
 | Collection | favourites |
 | History | recently played |
-| Applications | **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts |
+| Applications | **Core Installer**, **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts |
 | Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, BIOS Files, Credits, Reload Frontend, Third Party |
 | Configuration | General Settings (the other pages are placeholders) |
 | Reboot / Shutdown | confirmation dialog |
@@ -181,3 +192,9 @@ Hotkeys while **holding Menu**: Start exit, Select RetroArch menu, R1/L1 save/lo
 ## License
 
 GallaOS's own code (launcher, splash/watchdog, session scripts, Buildroot packages and configuration) is released under the [MIT License](LICENSE).
+
+## Wi-Fi
+
+**Configuration > Connectivity** has the Wi-Fi controls: **Wi-Fi** (on/off, remembered across boots), **Network** and **IP address** (live status), **Join network** (scans, pick a network with A, type the password on the on-screen keyboard; X rescans) and **Forget network**. Open networks join without a password. In the password keyboard Select = shift, **Y = symbols page**, X = delete, Start = join.
+
+It is a thin layer over `wpa_supplicant` + `udhcpc`, driven by `/usr/bin/galla-wifi` (`status|on|off|scan|connect|forget`) and started at boot by `S36galla-wifi`. The saved network and the on/off flag live on the card in `ROMS:/galla/wpa_supplicant.conf` and `ROMS:/galla/wifi`. The interface is assumed to be `wlan0`; it needs the Unisoc WCN Wi-Fi driver from the kernel tree plus the firmware already in the overlay (`wcnmodem.bin`, `sprd/wifi_board_config*.ini`). If the driver does not create `wlan0` the page shows "No chip found".

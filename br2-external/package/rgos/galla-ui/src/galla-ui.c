@@ -111,7 +111,8 @@ static const char *const DEFAULT_CORES =
 	"pce|PC Engine / TurboGrafx-16|PCE|mednafen_pce_fast_libretro.so|.pce .sgx .zip\n"
 	"pcecd|PC Engine CD|PCECD|mednafen_pce_fast_libretro.so|.cue .chd .zip\n"
 	"atari2600|Atari 2600|A2600|stella2014_libretro.so|.a26 .bin .zip\n"
-	"psx|PlayStation|PSX|pcsx_rearmed_libretro.so|.cue .chd .pbp .iso .m3u .zip\n";
+	"psx|PlayStation|PSX|pcsx_rearmed_libretro.so|.cue .chd .pbp .iso .m3u .zip\n"
+	"dc|Dreamcast|DC|flycast_libretro.so|.cdi .gdi .chd .cue .m3u .zip\n";
 
 /* big enough for a cores.conf with many systems and comments; a smaller buffer silently drops the lines past it */
 #define CONF_BUF 8192
@@ -2617,6 +2618,16 @@ static void try_launch(int gi, int *quit)
 		snprintf(notice[2], sizeof(notice[2]), "Press SELECT, then set");
 		snprintf(notice[3], sizeof(notice[3]), "a System or a Core");
 		return;
+	}
+	if (!g->core[0]) {                                /* the system's own core may be one that is not installed yet (e.g. Flycast) */
+		char cmd[96], path[PATH_MAX] = "";
+		snprintf(cmd, sizeof(cmd), COREINST_BIN " default '%s' 2>/dev/null", systems[g->sys].dir);
+		FILE *pf = popen(cmd, "r");
+		if (pf) { if (fgets(path, sizeof(path), pf)) path[strcspn(path, "\r\n")] = 0; pclose(pf); }
+		if (path[0] && access(path, R_OK)) {
+			show_notice("Core not installed", systems[g->sys].name, "Install it in", "Applications > Core Installer");
+			return;
+		}
 	}
 	launch_game(gi);
 	*quit = 1;
