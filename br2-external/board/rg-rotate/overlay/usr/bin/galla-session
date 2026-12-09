@@ -72,7 +72,35 @@ dump_dmesg() {
 	[ -d /mnt/ROMS/galla ] || return 0
 	{ echo "== dmesg $1 ($(date '+%F %T' 2>/dev/null)), up $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"; dmesg 2>&1 | tail -n 3000; } >"/mnt/ROMS/galla/dmesg-$1.log" 2>/dev/null
 }
+# What the display is really scanning out (fbdev geometry, DRM connector modes and, from debugfs, each plane's format,
+# pitch and modifier). A garbled picture is almost always a mismatch between these, so ROMS:/galla/display-info.log
+# is the first thing to read for it. Taken at boot and after every game.
+dump_display() {
+	[ -d /mnt/ROMS/galla ] || return 0
+	{
+		echo "== display info $1 ($(date '+%F %T' 2>/dev/null))"
+		echo "== fb0 (sysfs)"
+		for f in name bits_per_pixel stride virtual_size modes mode; do
+			[ -r /sys/class/graphics/fb0/$f ] && echo "$f: $(cat /sys/class/graphics/fb0/$f 2>&1)"
+		done
+		echo "== drm connectors"
+		for c in /sys/class/drm/card*-*; do
+			[ -e "$c/status" ] || continue
+			echo "$(basename "$c") status=$(cat "$c/status") enabled=$(cat "$c/enabled" 2>/dev/null)"
+			cat "$c/modes" 2>/dev/null | head -5
+		done
+		mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+		for d in /sys/kernel/debug/dri/[0-9]*; do
+			[ -d "$d" ] || continue
+			echo "== $d/state"; cat "$d/state" 2>&1
+			echo "== $d/framebuffer"; cat "$d/framebuffer" 2>&1
+		done
+		[ -d /sys/kernel/debug/dri ] || echo "(no debugfs: kernel lacks CONFIG_DEBUG_FS)"
+		echo "== processes holding display"; ls -l /proc/[0-9]*/fd 2>/dev/null | grep -E 'dri/|fb0' | head
+	} >"/mnt/ROMS/galla/display-info.log" 2>&1
+}
 dump_dmesg boot
+( sleep 6; dump_display boot ) &
 
 # Stop a RetroArch that is hung (e.g. waiting on a wedged GPU) without ever blocking the session on it.
 stop_ra() {
@@ -306,6 +334,7 @@ GMEOF
 		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 		dump_dmesg last
+		dump_display last
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi
