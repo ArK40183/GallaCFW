@@ -2132,7 +2132,7 @@ static const char *core_state_label(const CoreRow *r)
 	if (core_state_is(r, "default")) return "Default";
 	if (core_state_is(r, "installed")) return "Installed";
 	if (core_state_is(r, "ready")) return "Ready";
-	return "Not on card";
+	return "Not installed";
 }
 
 static void show_notice(const char *a, const char *b, const char *c, const char *d)
@@ -2151,29 +2151,9 @@ static int coreinst_run(const char *cmd, const char *a, const char *b)
 	return system(sh);
 }
 
-static void coreinst_ok(int i)
-{
-	char b[96];
-	if (i < 0 || i >= ncrow) return;
-	CoreRow *r = &crow[i];
-	if (core_state_is(r, "missing")) {
-		snprintf(b, sizeof(b), "Put %s", r->file);
-		show_notice("Core not on the card", b, "(or its .zip) in the", "cores folder of ROMS");
-	} else if (core_state_is(r, "ready")) {
-		if (coreinst_run("install", r->file, NULL)) show_notice("Install failed", r->file, "Could not copy or unzip it", "Card full or bad file?");
-	} else if (core_state_is(r, "installed")) {
-		coreinst_run("use", r->dir, r->file);
-	}
-}
-
-static void coreinst_remove(int i)
-{
-	if (i >= 0 && i < ncrow && core_removable(&crow[i])) coreinst_run("remove", crow[i].file, NULL);
-}
-
 /* ------------------------------------------------------------ Wi-Fi (Configuration > Connectivity) */
 
-enum { WK_NONE, WK_SCAN, WK_CONNECT, WK_ON, WK_OFF, WK_FORGET };
+enum { WK_NONE, WK_SCAN, WK_CONNECT, WK_ON, WK_OFF, WK_FORGET, WK_CORE };
 typedef struct { char ssid[40]; int sig, secure; } WNet;
 static WNet wnets[48];
 static int nwnets;
@@ -2181,9 +2161,10 @@ static char wst[16] = "off", wssid[40], wip[24];     /* galla-wifi status: state
 static Uint32 wst_next;
 static pid_t wpid;                                    /* background galla-wifi job (0 = none) */
 static int wkind;
-static char wpend[40];                                /* network being joined */
+static char wpend[40], wcore[64];                     /* network being joined / core being downloaded */                                /* network being joined */
 static void build(void);
 static void go_back(void);
+static void load_corerows(void);
 
 static void wifi_status_read(void)
 {
@@ -2234,6 +2215,7 @@ static void wifi_spawn(int kind, const char *cmd)
 	if (p == 0) {
 		int nul = open("/dev/null", O_RDWR);
 		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+		if (kind == WK_CORE) execl(COREINST_BIN, "galla-coreinst", "download", wcore, (char *)NULL);
 		execl(WIFI_BIN, "galla-wifi", cmd, (char *)NULL);
 		_exit(127);
 	}
@@ -2276,10 +2258,37 @@ static void wifi_reap(void)
 		else if (st == 3) show_notice("Wi-Fi", "Could not connect", "Wrong password or", "network out of range");
 		else if (st == 4) show_notice("Wi-Fi", "Joined, but no IP", "address was given", "Check the router");
 		else show_notice("Wi-Fi", "Could not connect", "Is Wi-Fi turned on?", "");
+	} else if (wkind == WK_CORE) {
+		if (!st) show_notice("Core installed", wcore, "Press A again to use it", "");
+		else if (st == 5) show_notice("Download failed", "No connection, or the", "core is not on the", "libretro buildbot");
+		else show_notice("Download failed", wcore, "Bad file or card full?", "");
+		if (scr == S_COREINST) { int keep = sel; load_corerows(); build(); sel = keep < nitems ? keep : 0; }
 	} else if (wkind == WK_ON && st) {
 		show_notice("Wi-Fi", "No Wi-Fi chip found", "or its driver did not", "load");
 	}
 	if (scr == S_CFGPAGE && ctx == 2) { int keep = sel; wifi_status_read(); build(); sel = keep < nitems ? keep : 0; }
+}
+
+static void coreinst_ok(int i)
+{
+	char b[96];
+	if (i < 0 || i >= ncrow) return;
+	CoreRow *r = &crow[i];
+	if (core_state_is(r, "missing")) {
+		wifi_status_read();
+		if (!strcmp(wst, "connected")) { snprintf(wcore, sizeof(wcore), "%s", r->file); wifi_spawn(WK_CORE, "download"); return; }
+		snprintf(b, sizeof(b), "Put %s", r->file);
+		show_notice("No Wi-Fi connection", "Connect in Configuration", "> Connectivity, or put", b);
+	} else if (core_state_is(r, "ready")) {
+		if (coreinst_run("install", r->file, NULL)) show_notice("Install failed", r->file, "Could not copy or unzip it", "Card full or bad file?");
+	} else if (core_state_is(r, "installed")) {
+		coreinst_run("use", r->dir, r->file);
+	}
+}
+
+static void coreinst_remove(int i)
+{
+	if (i >= 0 && i < ncrow && core_removable(&crow[i])) coreinst_run("remove", crow[i].file, NULL);
 }
 
 static void build(void)
@@ -2917,7 +2926,7 @@ static void draw_busy(void)
 {
 	const int dw = 168, dh = 56;
 	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 6, dots = (int)((SDL_GetTicks() / 400) % 4);
-	static const char *const MSG[] = { "", "Scanning", "Connecting", "Turning Wi-Fi on", "Turning Wi-Fi off", "Forgetting network" };
+	static const char *const MSG[] = { "", "Scanning", "Connecting", "Turning Wi-Fi on", "Turning Wi-Fi off", "Forgetting network", "Downloading core" };
 	char b[48];
 	rect_a(0, 0, LW, LH, K_BLACK, 170);
 	pshadow(x, y, dw, dh, 160);
@@ -3242,7 +3251,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 		int n = 0;
 		if (scr == S_COREINST && nitems) {
 			const CoreRow *cr = &crow[items[sel].ref];
-			h[n].glyph = "A"; h[n++].label = core_state_is(cr, "installed") ? "Use" : core_state_is(cr, "default") ? "In use" : "Install";
+			h[n].glyph = "A"; h[n++].label = core_state_is(cr, "installed") ? "Use" : core_state_is(cr, "default") ? "In use" : core_state_is(cr, "missing") ? "Get" : "Install";
 			h[n].glyph = "B"; h[n++].label = "Back";
 			if (core_removable(cr)) { h[n].glyph = "X"; h[n++].label = "Remove"; }
 			draw_list(dt, now);

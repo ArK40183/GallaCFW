@@ -31,4 +31,12 @@ $c install nestopia_libretro.so 2>/dev/null; check "install missing fails" "$?" 
 $c install '../evil' 2>/dev/null; check "bad name rejected" "$?" "1"
 $c use snes nothere_libretro.so 2>/dev/null; check "use uninstalled fails" "$?" "1"
 check "find builtin" "$($c find fceumm_libretro.so)" "$t/lib/fceumm_libretro.so"
+if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+	mkdir -p "$t/srv"
+	python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('nestopia_libretro.so','x'); z.close()" "$t/srv/nestopia_libretro.so.zip"
+	CORE_URL="file://$t/srv" $c download nestopia_libretro.so; check "download ok" "$?" "0"
+	check "download installs" "$(row nes nestopia_libretro.so)" "0|installed"
+	CORE_URL="file://$t/srv" $c download quicknes_libretro.so 2>/dev/null; check "download missing fails" "$?" "5"
+	check "no part files left" "$(ls "$t/roms/galla/cores" | grep -c part)" "0"
+fi
 [ $fail = 0 ] && echo "coreinst test: PASS" || { echo "coreinst test: FAIL"; exit 1; }

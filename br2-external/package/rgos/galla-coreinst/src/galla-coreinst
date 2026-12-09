@@ -1,9 +1,10 @@
 #!/bin/sh
-# galla-coreinst: install and choose libretro cores. The device has no network, so cores come from the SD card.
+# galla-coreinst: install and choose libretro cores. Cores come from the SD card (ROMS:/cores) or, over Wi-Fi, from the libretro buildbot.
 #
 #   galla-coreinst list                  one row per core: dir|file|name|builtin|state
 #                                          state = default | installed | ready (file waiting in ROMS:/cores) | missing
 #   galla-coreinst install <file>        copy <file> (or unzip <file>.zip) from ROMS:/cores to ROMS:/galla/cores
+#   galla-coreinst download <file>       fetch <file>.zip from the libretro buildbot (needs Wi-Fi) and install it (exit 5 = no connection)
 #   galla-coreinst use <dir> <file>      make <file> the core system <dir> uses ("builtin" = its cores.conf core)
 #   galla-coreinst remove <file>         delete an installed core; systems that used it go back to their built-in core
 #   galla-coreinst find <file>           print the full path of an installed or built-in core (exit 1 if none)
@@ -15,6 +16,7 @@ CORE_DIR=${CORE_DIR:-/usr/lib/libretro}
 ROMS=${ROMS:-/mnt/ROMS}
 CORES_CONF=${CORES_CONF:-/etc/galla/cores.conf}
 CORELIST_CONF=${CORELIST_CONF:-/etc/galla/corelist.conf}
+CORE_URL=${CORE_URL:-https://buildbot.libretro.com/nightly/linux/aarch64/latest}
 SD="$ROMS/galla/cores"
 IN="$ROMS/cores"
 DEFS="$ROMS/galla/core-defaults"
@@ -86,6 +88,24 @@ cmd_install() {
 	chmod 0755 "$SD/$1"
 }
 
+cmd_download() {
+	safe "$1" || { echo "bad core name" >&2; return 1; }
+	[ -f "$SD/$1" ] && return 0
+	mkdir -p "$SD" || return 1
+	z="$SD/$1.zip.part"
+	rm -f "$z"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsL --connect-timeout 10 --max-time 300 -o "$z" "$CORE_URL/$1.zip"; rc=$?
+	else
+		wget -q -T 15 -O "$z" "$CORE_URL/$1.zip"; rc=$?
+	fi
+	if [ $rc != 0 ] || [ ! -s "$z" ]; then rm -f "$z"; echo "download failed (no connection, or not on the buildbot)" >&2; return 5; fi
+	unzip -o -j -q "$z" "$1" -d "$SD" >/dev/null 2>&1; rc=$?
+	rm -f "$z"
+	[ $rc = 0 ] && [ -f "$SD/$1" ] || { rm -f "$SD/$1"; echo "$1 is not in that zip" >&2; return 1; }
+	chmod 0755 "$SD/$1"
+}
+
 cmd_use() {
 	safe "$1" || return 1
 	if [ "$2" = builtin ]; then set_default "$1"; return; fi
@@ -115,9 +135,10 @@ cmd_default() {
 case "$1" in
 	list) cmd_list ;;
 	install) cmd_install "$2" ;;
+	download) cmd_download "$2" ;;
 	use) cmd_use "$2" "$3" ;;
 	remove) cmd_remove "$2" ;;
 	find) safe "$2" && find_core "$2" ;;
 	default) cmd_default "$2" ;;
-	*) echo "usage: galla-coreinst list|install <file>|use <dir> <file|builtin>|remove <file>|find <file>|default <dir>" >&2; exit 2 ;;
+	*) echo "usage: galla-coreinst list|install <file>|download <file>|use <dir> <file|builtin>|remove <file>|find <file>|default <dir>" >&2; exit 2 ;;
 esac
