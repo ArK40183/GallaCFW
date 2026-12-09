@@ -1932,7 +1932,7 @@ static void draw_footer(const Hint *h, int n)
 /* ---------------------------------------------------------------- state */
 
 enum {
-	S_MAIN, S_SYSTEMS, S_GAMES, S_FAVS, S_HIST, S_APPS,
+	S_MAIN, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
 	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI
 };
@@ -1941,8 +1941,7 @@ typedef struct { char label[192]; char value[112]; int ref; } Item;
 static Item *items;
 static int nitems, capitems;
 
-/* folder browser (Explore Content > Browse Folders) */
-#define REF_BROWSE 97
+/* folder browser: the Games menu is the roms/ folder itself */
 static char bdir[PATH_MAX] = ROMS_TOP;                 /* folder being shown */
 static char (*bnames)[256];                            /* folder names of the current listing (item ref = -1 - index) */
 static int nbnames, capbn, bsel[16], bdepth;
@@ -1960,7 +1959,7 @@ static int sel_plays;          /* plays of the selected game */
 static char main_desc[8][48];
 
 static const char *MAIN_LABEL[8] = {
-	"Explore Content", "Collection", "History", "Applications",
+	"Games", "Collection", "History", "Applications",
 	"Information", "Configuration", "Reboot", "Shutdown"
 };
 static const int MAIN_ICON[8] = {
@@ -2004,7 +2003,6 @@ static Item *add_item(const char *label, const char *value, int ref)
 static const char *screen_title(void)
 {
 	switch (scr) {
-	case S_SYSTEMS:  return "Explore Content";
 	case S_GAMES:    return ctx == SYS_ALL ? SYS_NAME_ALL : systems[ctx].name;
 	case S_FAVS:     return "Collection";
 	case S_HIST:     return "History";
@@ -2025,7 +2023,7 @@ static const char *screen_title(void)
 	case S_WIFI:     return "Wi-Fi Networks";
 	case S_BROWSE: {
 		const char *sl = bdepth ? strrchr(bdir, '/') : NULL;
-		return sl ? sl + 1 : "Browse Folders";
+		return sl ? sl + 1 : "Games";
 	}
 	}
 	return NULL;
@@ -2330,19 +2328,6 @@ static void build(void)
 	nitems = 0;
 	char buf[128];
 	switch (scr) {
-	case S_SYSTEMS: {
-		int cnt[MAXSYS] = { 0 };
-		for (int i = 0; i < ngames; i++) cnt[games[i].sys]++;
-		snprintf(buf, sizeof(buf), "%d", ngames);
-		add_item("Browse Folders", "", REF_BROWSE);
-		add_item(SYS_NAME_ALL, buf, SYS_ALL);
-		for (int s = 0; s < nsys; s++) {
-			if (!cnt[s] && (hide_empty_on() || s == unk_sys)) continue;   /* All Games always stays */
-			snprintf(buf, sizeof(buf), "%d", cnt[s]);
-			add_item(systems[s].name, buf, s);
-		}
-		break;
-	}
 	case S_GAMES: {
 		int *order = malloc((ngames ? ngames : 1) * sizeof(int)), *key = calloc(ngames ? ngames : 1, sizeof(int)), n = 0;
 		for (int i = 0; i < ngames; i++)
@@ -2605,7 +2590,7 @@ static void enter(int s, int c)
 	if (sp < 10) { stk[sp].scr = scr; stk[sp].ctx = ctx; stk[sp].sel = sel; sp++; }
 	if (scr == S_MAIN) main_sel = sel;
 	scr = s; ctx = c; sel = 0; scroll_pos = 0;
-	if (s == S_SYSTEMS) scan_roms();
+	if (s == S_BROWSE) scan_roms();                   /* the Games menu: pick up new ROMs each time it opens */
 	build();
 }
 
@@ -3289,7 +3274,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 		break;
 	}
 	default: {
-		int act = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ || scr == S_APPS || is_game_list();
+		int act = scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ || scr == S_APPS || is_game_list();
 		Hint h[4];
 		int n = 0;
 		if (scr == S_COREINST && nitems) {
@@ -3309,7 +3294,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 			draw_footer(h, n);
 			break;
 		}
-		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_SYSTEMS || scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ ? "Select" : "Open"; }
+		if (act) { h[n].glyph = "A"; h[n++].label = scr == S_INFO || scr == S_CONFIG || scr == S_CFGPAGE || scr == S_TZ ? "Select" : "Open"; }
 		h[n].glyph = "B"; h[n++].label = "Back";
 		if (is_game_list()) { h[n].glyph = "X"; h[n++].label = "Fav"; h[n].glyph = "S"; h[n++].label = "Options"; }
 		draw_list(dt, now);
@@ -3368,7 +3353,7 @@ static void handle_ok(int *quit)
 	switch (scr) {
 	case S_MAIN:
 		switch (sel) {
-		case 0: enter(S_SYSTEMS, 0); break;
+		case 0: snprintf(bdir, sizeof(bdir), "%s", ROMS_TOP); bdepth = 0; enter(S_BROWSE, 0); break;
 		case 1: enter(S_FAVS, 0); break;
 		case 2: enter(S_HIST, 0); break;
 		case 3: enter(S_APPS, 0); break;
@@ -3377,11 +3362,6 @@ static void handle_ok(int *quit)
 		case 6: confirm = 1; break;
 		case 7: confirm = 2; break;
 		}
-		break;
-	case S_SYSTEMS:
-		if (!nitems) break;
-		if (items[sel].ref == REF_BROWSE) { snprintf(bdir, sizeof(bdir), "%s", ROMS_TOP); bdepth = 0; enter(S_BROWSE, 0); }
-		else enter(S_GAMES, items[sel].ref);
 		break;
 	case S_BROWSE:
 		if (!nitems) break;

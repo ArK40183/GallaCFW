@@ -95,14 +95,15 @@ int main(int argc, char **argv)
 		snap(n, 10);
 	}
 	sel = 0; main_sel = 0;
-	enter(S_SYSTEMS, 0); snap("systems", 12);
+	bdir[0] = 0; snprintf(bdir, sizeof(bdir), "%s", ROMS_TOP); bdepth = 0; enter(S_BROWSE, 0); snap("games_root", 12);
+	scr = S_MAIN; sp = 0;
 	sel = 0; enter(S_GAMES, SYS_ALL); snap("games_all", 12);
 	sel = 0; sel = 4; build(); sel_since = mock_ticks; snap("games_long_marquee_start", 3);
 	mock_ticks += 3000; snap("games_long_marquee_mid", 1);
 	sel = 8; scroll_pos = 0; snap("games_scrolled", 20);
 	sel = 14; snap("games_end", 20);
-	sp = 1; scr = S_SYSTEMS; enter(S_GAMES, sys_index("ngp")); snap("games_ngp", 12);
-	sp = 1; scr = S_SYSTEMS; enter(S_GAMES, sys_index("gb")); snap("games_gb", 12);
+	sp = 0; scr = S_MAIN; enter(S_GAMES, sys_index("ngp")); snap("games_ngp", 12);
+	sp = 0; scr = S_MAIN; enter(S_GAMES, sys_index("gb")); snap("games_gb", 12);
 	scr = S_MAIN; sp = 0; enter(S_FAVS, 0); snap("favs", 12);
 	scr = S_MAIN; sp = 0; enter(S_HIST, 0); snap("history", 12);
 	scr = S_MAIN; sp = 0; enter(S_APPS, 0); snap("apps", 12);
