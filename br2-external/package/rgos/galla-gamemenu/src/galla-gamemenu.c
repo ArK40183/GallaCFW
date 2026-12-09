@@ -47,8 +47,8 @@
 #define FIFO      "/run/galla/ra.cmd"
 #define RA_LOG    "/run/galla/retroarch.log"
 #define MAXPADS   4
-#define CMD_GAP   15000   /* us settle time after RetroArch has read a command (see ra_send) */
-#define CMD_DRAIN_MS 1500 /* longest we wait for RetroArch to read a command (a core reset can stall it for a while) */
+#define CMD_MIN_US 20000  /* let RetroArch enter its stdin command reader before checking the FIFO */
+#define CMD_DRAIN_MS 350  /* never let a slow/frozen core stall the input daemon for seconds */
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
 enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
@@ -554,24 +554,41 @@ static int overlay_ready(void) { return access(OVERLAY_DIR "/gamemenu.cfg", R_OK
  * PS1, Dreamcast) or a core that is busy resetting takes longer than any delay we could pick, and the dropped
  * OVERLAY_NEXTs left the panel stuck half way off the screen and out of step with g.shown. Instead, wait until the pipe
  * is empty, i.e. RetroArch has really read the command, and only then return. */
+static int fifo_wait_empty(int fd, int timeout_ms, int grace_us)
+{
+	int waited = 0, empty = 0;
+
+	if (grace_us > 0) { usleep(grace_us); waited += grace_us; }
+	while (waited < timeout_ms * 1000 && empty < 3) {
+		int pending = -1;
+		if (ioctl(fd, FIONREAD, &pending) < 0) {
+			/* Linux pipe FIONREAD should be available. If not, avoid issuing
+			 * back-to-back commands and give the reader time to catch up. */
+			usleep(50000);
+			return 0;
+		}
+		if (pending == 0) empty++; else empty = 0;
+		usleep(5000);
+		waited += 5000;
+	}
+	return empty >= 3;
+}
+
 static int ra_send(const char *cmd)
 {
 	int fd = open(FIFO, O_WRONLY | O_NONBLOCK);
 	ssize_t n;
 
 	if (fd < 0) return -1;
+	/* Never append to an unread command: RetroArch can coalesce stdin input,
+	 * which loses overlay steps and leaves the menu out of sync. */
+	if (!fifo_wait_empty(fd, CMD_DRAIN_MS, 0)) { close(fd); return -1; }
 	n = write(fd, cmd, strlen(cmd));
-	if (n >= 0) {
-		for (int waited = 0; waited < CMD_DRAIN_MS * 1000; waited += 2000) {
-			int pending = 0;
-
-			if (ioctl(fd, FIONREAD, &pending) < 0 || pending <= 0) break;
-			usleep(2000);
-		}
-	}
+	if (n != (ssize_t)strlen(cmd)) { close(fd); return -1; }
+	/* Wait for this exact command to leave the pipe before allowing another. */
+	int drained = fifo_wait_empty(fd, CMD_DRAIN_MS, CMD_MIN_US);
 	close(fd);
-	usleep(CMD_GAP);   /* let the loop iteration that read it finish before the next command lands */
-	return n < 0 ? -1 : 0;
+	return drained ? 0 : -1;
 }
 #else
 /* the test supplies these after including this file */
@@ -638,8 +655,17 @@ static void menu_open(void)
 	g.armed = 0;
 	/* The overlay must be on the hidden screen here. If an earlier close was cut short it can be on a slide-out frame;
 	 * step on round to hidden first (those screens are blank or nearly so) instead of opening on a half-slid panel. */
-	if (g.shown >= MENU_SCREENS && overlay_to(0)) return;
-	overlay_to_menu(overlay_for_selection(g.sel));
+	if (g.shown >= MENU_SCREENS && overlay_to(0)) {
+		set_paused(0);
+		g.open = 0;
+		return;
+	}
+	if (overlay_to_menu(overlay_for_selection(g.sel))) {
+		/* Do not leave the game paused behind a menu that never appeared. */
+		g.open = 0;
+		g.armed = 0;
+		set_paused(0);
+	}
 }
 
 static void menu_close(void)
@@ -662,8 +688,7 @@ static void menu_move(int dir)
 	int sel = g.sel + dir;
 
 	if (sel < 0 || sel >= NITEMS) return;   /* no wrap: going past the ends would flash the empty screen */
-	g.sel = sel;
-	overlay_to_menu(overlay_for_selection(g.sel));
+	if (overlay_to_menu(overlay_for_selection(sel)) == 0) g.sel = sel;
 }
 
 static void menu_pick(void)
