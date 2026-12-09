@@ -1,10 +1,6 @@
 #!/bin/sh
 export SDL_VIDEODRIVER=kmsdrm
 export HOME=/root
-# The launcher (galla-ui, SDL/KMSDRM -> GLES -> panfrost) needs linear buffers just like RetroArch does: the sprd display
-# controller cannot scan out Panfrost's tiled/AFBC layouts, which shows up as a sheared, woven, wrong-coloured picture.
-# Set it here, before the first galla-ui starts, not only before a game. ROMS:/galla/env.sh can still override it.
-export PAN_MESA_DEBUG="${PAN_MESA_DEBUG:-linear}"
 CORES_CONF=/etc/galla/cores.conf
 CORE_DIR=/usr/lib/libretro
 
@@ -65,7 +61,7 @@ perf_report() {
 	echo "== sound card"; cat /proc/asound/cards 2>&1; cat /proc/asound/card0/pcm0p/info 2>&1
 	echo "== mixer"; amixer -c 0 contents 2>&1
 	echo "== game volume setting"; cat /mnt/ROMS/galla/volume 2>/dev/null || echo "not set (100%)"
-	echo "== panfrost layout: PAN_MESA_DEBUG=${PAN_MESA_DEBUG:-(unset)}"; echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
+	echo "== env overrides"; cat /mnt/ROMS/galla/env.sh 2>/dev/null || echo "(none)"
 }
 
 # Kernel ring buffer (driver probe errors, GPU/display/audio/MMC messages) saved where a PC can read it:
@@ -76,35 +72,7 @@ dump_dmesg() {
 	[ -d /mnt/ROMS/galla ] || return 0
 	{ echo "== dmesg $1 ($(date '+%F %T' 2>/dev/null)), up $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"; dmesg 2>&1 | tail -n 3000; } >"/mnt/ROMS/galla/dmesg-$1.log" 2>/dev/null
 }
-# What the display is really scanning out (fbdev geometry, DRM connector modes and, from debugfs, each plane's format,
-# pitch and modifier). A garbled picture is almost always a mismatch between these, so ROMS:/galla/display-info.log
-# is the first thing to read for it. Taken at boot and after every game.
-dump_display() {
-	[ -d /mnt/ROMS/galla ] || return 0
-	{
-		echo "== display info $1 ($(date '+%F %T' 2>/dev/null))"
-		echo "== fb0 (sysfs)"
-		for f in name bits_per_pixel stride virtual_size modes mode; do
-			[ -r /sys/class/graphics/fb0/$f ] && echo "$f: $(cat /sys/class/graphics/fb0/$f 2>&1)"
-		done
-		echo "== drm connectors"
-		for c in /sys/class/drm/card*-*; do
-			[ -e "$c/status" ] || continue
-			echo "$(basename "$c") status=$(cat "$c/status") enabled=$(cat "$c/enabled" 2>/dev/null)"
-			cat "$c/modes" 2>/dev/null | head -5
-		done
-		mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
-		for d in /sys/kernel/debug/dri/[0-9]*; do
-			[ -d "$d" ] || continue
-			echo "== $d/state"; cat "$d/state" 2>&1
-			echo "== $d/framebuffer"; cat "$d/framebuffer" 2>&1
-		done
-		[ -d /sys/kernel/debug/dri ] || echo "(no debugfs: kernel lacks CONFIG_DEBUG_FS)"
-		echo "== processes holding display"; ls -l /proc/[0-9]*/fd 2>/dev/null | grep -E 'dri/|fb0' | head
-	} >"/mnt/ROMS/galla/display-info.log" 2>&1
-}
 dump_dmesg boot
-( sleep 6; dump_display boot ) &
 
 # Stop a RetroArch that is hung (e.g. waiting on a wedged GPU) without ever blocking the session on it.
 stop_ra() {
@@ -125,7 +93,6 @@ gpu_fault() {
 
 while :; do
 	rm -f /run/galla/launch
-	[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
 	/usr/bin/galla-ui
 	rc=$?
 
@@ -213,11 +180,6 @@ GMEOF
 		echo "${vol:-100}" >/run/galla/ra.vol
 		# Optional per-device environment (e.g. "export MESA_LOADER_DRIVER_OVERRIDE=panfrost"), editable from a PC.
 		# (checked in a subshell first so a typo in the file cannot take the session down)
-		# Panfrost renders into 16x16-tiled (or AFBC) buffers by default. The sprd display controller scans buffers out as
-		# plain linear memory, so a tiled frame shows up as a sheared, woven, wrong-coloured picture while RetroArch itself
-		# runs fine. Force linear layouts. This is set before env.sh is read, so ROMS:/galla/env.sh can still override it
-		# (e.g. an empty PAN_MESA_DEBUG) when testing.
-		export PAN_MESA_DEBUG="${PAN_MESA_DEBUG:-linear}"
 		[ -f /mnt/ROMS/galla/env.sh ] && ( . /mnt/ROMS/galla/env.sh ) >/dev/null 2>&1 && . /mnt/ROMS/galla/env.sh
 		perf_on
 		# Sample clocks mid-game (after load, before the user quits) so the log shows what the CPU/GPU really ran at.
@@ -339,7 +301,6 @@ GMEOF
 		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
 		dump_dmesg last
-		dump_display last
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi
