@@ -292,6 +292,17 @@ SHEOF
 				fi
 			done
 			kill -0 "$ra" 2>/dev/null || verdict=exited
+			# RetroArch ended before video came up. That is a GPU/driver failure (worth trying the next choice) only if it
+			# did not fail for a reason no GPU path can fix: a clean exit, or the core/content refusing to load (bad or
+			# missing ROM, core that will not open). Retrying those would just relaunch the same broken game up to three times.
+			if [ "$verdict" = exited ]; then
+				wait "$ra" 2>/dev/null; rarc=$?
+				if [ "$rarc" = 0 ] || grep -q -i -E "failed to load content|failed to open libretro core|failed to load libretro core|could not read content" /run/galla/retroarch.log 2>/dev/null; then
+					echo "try=$t verdict=exited rc=$rarc (clean exit or content/core failed to load, not a GPU problem: not retrying)" >>/run/galla/ladder.log
+					{ echo "-- $t: last lines of retroarch.log"; tail -n 8 /run/galla/retroarch.log; } >>/run/galla/ladder.log 2>/dev/null
+					break
+				fi
+			fi
 			# A GPU that probes but cannot run jobs (no clock, no power, no IRQ) reports a renderer and then never presents a
 			# frame: the screen stays grey. Give it a few seconds to fault before trusting it.
 			if [ "$verdict" = ok ] && [ "$t" != software ] && [ "$t" != user ]; then
