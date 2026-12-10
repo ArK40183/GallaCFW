@@ -51,8 +51,9 @@ check "default names initramfs path when absent" "$($c default n64)" "$t/lib/mup
 repo_cores="$here/../../../../board/rg-rotate/overlay/etc/galla/cores.conf"
 if [ -f "$repo_cores" ]; then
 	CORES_CONF="$repo_cores" $c list >"$t/all-systems.list"
-	while IFS='|' read -r dir _ _ _ _; do
+	while IFS='|' read -r dir _ _ core _; do
 		case "$dir" in ''|'#'*) continue ;; esac
+		case "$core" in @*) continue ;; esac   # standalone emulator (e.g. @galla-triforce), not a libretro core: nothing to install
 		if ! grep -q "^$dir|" "$t/all-systems.list"; then echo "FAIL installer missing system: $dir"; fail=1; fi
 	done < "$repo_cores"
 	while IFS='|' read -r dir _ _; do
