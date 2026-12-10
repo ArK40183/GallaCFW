@@ -317,6 +317,25 @@ SHEOF
 					'beetle_psx_filter = "nearest"' 'beetle_psx_cd_access_method = "async"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# Nintendo 64 (Mupen64Plus-Next, plus ParaLLEl N64 when installed). The pad has no analog sticks, so the D-pad
+			# also drives the left stick (full deflection) for these cores; it still sends the N64 D-pad as well. C buttons sit on
+			# the right stick by default: remap them from RetroArch's Quick Menu > Controls if a game needs them.
+			# Core options: aarch64 dynarec, HLE RSP, GLideN64 at 640x480 (2x native, cheap on this GPU), no MSAA/FXAA,
+			# original frame rate. One file for both cores (each reads only its own prefixed keys); edit it from a PC, e.g.
+			# mupen64plus-43screensize = "320x240" if a game is GPU-bound. Delete it to get these defaults back.
+			mupen64plus_next_libretro.so|parallel_n64_libretro.so)
+				cfg_set input_player1_l_y_minus_btn 13
+				cfg_set input_player1_l_y_plus_btn 14
+				cfg_set input_player1_l_x_minus_btn 15
+				cfg_set input_player1_l_x_plus_btn 16
+				sopt=/mnt/ROMS/galla/n64-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'mupen64plus-cpucore = "dynamic_recompiler"' 'mupen64plus-rdp-plugin = "gliden64"' \
+					'mupen64plus-rsp-plugin = "hle"' 'mupen64plus-43screensize = "640x480"' 'mupen64plus-MultiSampling = "0"' \
+					'mupen64plus-FXAA = "0"' 'mupen64plus-BilinearMode = "standard"' 'mupen64plus-Framerate = "Original"' \
+					'parallel-n64-cpucore = "dynamic_recompiler"' 'parallel-n64-gfxplugin = "auto"' \
+					'parallel-n64-screensize = "640x480"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 		esac
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
