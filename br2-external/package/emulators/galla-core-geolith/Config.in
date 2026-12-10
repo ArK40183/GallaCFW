@@ -1,0 +1,5 @@
+config BR2_PACKAGE_GALLA_CORE_GEOLITH
+	bool "galla-core-geolith"
+	help
+	  Libretro Neo Geo AES / MVS core (Geolith). Loads .neo ROM files and
+	  needs neogeo.zip (or aes.zip) in the bios folder.
