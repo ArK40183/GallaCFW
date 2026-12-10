@@ -238,6 +238,30 @@ SHEOF
 					'pcsx_rearmed_frameskip_type = "disabled"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# The two other PlayStation cores (installed from Applications > Core Installer) get the same kind of profile, in
+			# their own files so switching cores in the launcher does not mix their option names. Both are forced to their
+			# SOFTWARE renderer at native resolution: the hardware renderers need GLES 3.x features the Mali path may not have,
+			# and at 1x they are not faster on this class of GPU anyway.
+			#  SwanStation: dynarec ("Recompiler"), rendering on its own thread, CD reads on a thread, native resolution,
+			#   PGXP (geometry correction) and MSAA off. Not written: texture filtering/upscaling, which are the expensive parts.
+			swanstation_libretro.so)
+				sopt=/mnt/ROMS/galla/swanstation-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'swanstation_CPU_ExecutionMode = "Recompiler"' 'swanstation_GPU_Renderer = "Software"' \
+					'swanstation_GPU_UseThread = "true"' 'swanstation_GPU_ResolutionScale = "1"' 'swanstation_GPU_PGXPEnable = "false"' \
+					'swanstation_GPU_MSAA = "1"' 'swanstation_GPU_TextureFilter = "Nearest"' 'swanstation_CDROM_ReadThread = "true"' \
+					'swanstation_Display_ShowFPS = "false"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			#  Beetle PSX: software renderer at native resolution, dynarec when the build has one (ignored otherwise), no PGXP,
+			#   no dithering pass, asynchronous CD reads. Beetle is the most accurate and slowest of the three: if a game
+			#   runs below full speed, use PCSX ReARMed or SwanStation instead.
+			mednafen_psx_libretro.so)
+				sopt=/mnt/ROMS/galla/beetle-psx-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'beetle_psx_renderer = "software"' 'beetle_psx_cpu_dynarec = "execute"' \
+					'beetle_psx_internal_resolution = "1x(native)"' 'beetle_psx_pgxp_mode = "disabled"' 'beetle_psx_dither_mode = "disabled"' \
+					'beetle_psx_filter = "nearest"' 'beetle_psx_cd_access_method = "async"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 		esac
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
