@@ -431,18 +431,21 @@ SHEOF
 			[ "$t" = "$last" ] && limit=160                              # ... but ~40 s for the last choice (software GL starts slowly)
 			while kill -0 "$ra" 2>/dev/null && [ $i -lt $limit ]; do
 				sleep 0.25; i=$((i + 1))
-				if grep -q -i "Renderer:" /run/galla/retroarch.log 2>/dev/null; then
+				if grep -q -E "\[GL[A-Za-z0-9_]*\].*Renderer:" /run/galla/retroarch.log 2>/dev/null; then
 					verdict=ok
-					grep -i "Renderer:" /run/galla/retroarch.log | grep -q -i -E "softpipe|llvmpipe|swrast|software" && verdict=software
+					grep -E "\[GL[A-Za-z0-9_]*\].*Renderer:" /run/galla/retroarch.log | grep -q -i -E "softpipe|llvmpipe|swrast|software" && verdict=software
 					break
 				fi
 			done
 			kill -0 "$ra" 2>/dev/null || verdict=exited
+			if [ "$verdict" = exited ]; then
+				wait "$ra" 2>/dev/null; rarc=$?; ra=""
+				echo "try=$t retroarch exited rc=$rarc$([ "$rarc" -gt 128 ] && echo " (killed by signal $((rarc - 128)): 11 = SIGSEGV, 6 = SIGABRT)")" >>/run/galla/ladder.log
+			fi
 			# RetroArch ended before video came up. That is a GPU/driver failure (worth trying the next choice) only if it
 			# did not fail for a reason no GPU path can fix: a clean exit, or the core/content refusing to load (bad or
 			# missing ROM, core that will not open). Retrying those would just relaunch the same broken game up to three times.
 			if [ "$verdict" = exited ]; then
-				wait "$ra" 2>/dev/null; rarc=$?
 				if [ "$rarc" = 0 ] || grep -q -i -E "failed to load content|failed to open libretro core|failed to load libretro core|could not read content" /run/galla/retroarch.log 2>/dev/null; then
 					echo "try=$t verdict=exited rc=$rarc (clean exit or content/core failed to load, not a GPU problem: not retrying)" >>/run/galla/ladder.log
 					{ echo "-- $t: last lines of retroarch.log"; tail -n 8 /run/galla/retroarch.log; } >>/run/galla/ladder.log 2>/dev/null
@@ -464,7 +467,7 @@ SHEOF
 				# this choice failed (never started video, hung, GPU fault) or only gave software GL: try the next one
 				if [ "$t" != "$last" ]; then
 					{ echo "-- $t: last lines of retroarch.log"; tail -n 8 /run/galla/retroarch.log; } >>/run/galla/ladder.log 2>/dev/null
-					if [ "$verdict" = exited ]; then wait "$ra" 2>/dev/null; else stop_ra "$ra"; fi
+					if [ "$verdict" != exited ]; then stop_ra "$ra"; fi
 					continue
 				fi
 				# last choice: nothing left to fall back to. If it never started, go back to the launcher instead of hanging.
