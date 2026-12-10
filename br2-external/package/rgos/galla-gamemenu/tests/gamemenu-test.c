@@ -55,12 +55,14 @@ int main(void)
 
 	hidden_visits = 0;
 	tap(BTN_DPAD_DOWN);  expect("fresh down press: one step", "OVERLAY_NEXT "); check_ring("down to restart");
+	tap(BTN_DPAD_DOWN);  expect("down to shader: one step", "OVERLAY_NEXT "); check_ring("down to shader");
 	tap(BTN_DPAD_DOWN);  expect("down to quit: one step", "OVERLAY_NEXT "); check_ring("down to quit");
 	tap(BTN_DPAD_DOWN);  expect("down at the end does nothing", "");
 	if (hidden_visits) { puts("FAIL D-pad Down passed through the hidden screen"); failures++; }
 	if (!g.open || !g.paused || g.sel != IT_QUIT) { puts("FAIL D-pad Down changed more than the selection"); failures++; }
-	tap(BTN_DPAD_UP);    expect("up to restart", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT "); check_ring("up to restart");
-	tap(BTN_DPAD_UP);    expect("up to resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT "); check_ring("up to resume");
+	tap(BTN_DPAD_UP);    expect("up to shader", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT "); check_ring("up to shader");
+	tap(BTN_DPAD_UP);    expect("up to restart", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT "); check_ring("up to restart");
+	tap(BTN_DPAD_UP);    expect("up to resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT "); check_ring("up to resume");
 	tap(BTN_DPAD_UP);    expect("up at the top does nothing", "");
 	if (!g.open || !g.paused || g.sel != IT_RESUME) { puts("FAIL D-pad Up changed more than the selection"); failures++; }
 
@@ -69,19 +71,25 @@ int main(void)
 	if (!g.open || !g.paused) { puts("FAIL zigzag closed the menu"); failures++; }
 	while (g.sel > IT_RESUME) { tap(BTN_DPAD_UP); } sent[0] = 0;
 
-	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE "); check_ring("B resume");
+	tap(BTN_SOUTH);      expect("B resumes: hide overlay, unpause", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE "); check_ring("B resume");
 	if (g.open || g.paused || g.shown != 0) { puts("FAIL closed state"); failures++; }
 
 	/* open, Resume via A */
 	tap(BTN_MODE); sent[0] = 0;
-	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_EAST);       expect("A on Resume", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Restart: RESET then close */
 	tap(BTN_MODE); tap(BTN_DPAD_DOWN); sent[0] = 0;
-	tap(BTN_START);      expect("Start on Restart", "RESET OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_START);      expect("Start on Restart", "RESET OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+
+	/* Shader: toggles through RetroArch and leaves the menu open and the game paused */
+	tap(BTN_MODE); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); sent[0] = 0;
+	tap(BTN_EAST);       expect("A on Shader", "SHADER_NEXT ");
+	if (!g.open || !g.paused) { puts("FAIL Shader closed the menu"); failures++; }
+	tap(BTN_SOUTH); sent[0] = 0;
 
 	/* Quit */
-	tap(BTN_MODE); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); sent[0] = 0;
+	tap(BTN_MODE); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); tap(BTN_DPAD_DOWN); sent[0] = 0;
 	tap(BTN_EAST);       expect("A on Quit", "QUIT ");
 
 	/* RetroArch gone, new one started: state resets */
@@ -101,7 +109,7 @@ int main(void)
 	on_key(BTN_MODE, 1); on_key(BTN_EAST, 1); on_key(BTN_EAST, 0); on_key(BTN_MODE, 0);
 	expect("Menu+A passes through", "");
 	tap(BTN_MODE);       expect("open while already paused: only the overlay", "OVERLAY_NEXT ");
-	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	tap(BTN_MODE);       expect("Menu again resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 
 	/* Menu+A while our menu is up must keep the game paused behind it */
 	tap(BTN_MODE); sent[0] = 0;
@@ -116,7 +124,7 @@ int main(void)
 	expect("B press alone does nothing yet", "");
 	if (!g.open || !g.paused) { puts("FAIL B acted on press"); failures++; }
 	on_key(BTN_SOUTH, 0);
-	expect("B release resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
+	expect("B release resumes", "OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT OVERLAY_NEXT PAUSE_TOGGLE ");
 	tap(BTN_MODE); sent[0] = 0;
 	on_key(BTN_EAST, 0);
 	expect("a button already held when the menu opened does nothing on release", "");
@@ -144,6 +152,7 @@ int main(void)
 	/* holding the D-pad scrolls (no wrap); other held keys do not repeat */
 	tap(BTN_MODE); sent[0] = 0;
 	on_key(BTN_DPAD_DOWN, 1); sent[0] = 0;
+	on_key(BTN_DPAD_DOWN, 2);  expect("repeat moves down", "OVERLAY_NEXT ");
 	on_key(BTN_DPAD_DOWN, 2);  expect("repeat moves down to quit", "OVERLAY_NEXT ");
 	on_key(BTN_DPAD_DOWN, 2);  expect("repeat stops at the end", "");
 	on_key(BTN_EAST, 2);       expect("A does not repeat", "");
