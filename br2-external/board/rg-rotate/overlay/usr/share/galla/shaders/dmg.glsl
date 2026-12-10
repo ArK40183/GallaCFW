@@ -1,3 +1,4 @@
+// galla-name: DMG (Game Boy)
 // Game Boy (DMG) LCD: maps the picture to the four shades of the original green screen, draws the pixel-cell gaps
 // (the backplate shows through them) and the soft drop shadow the pixels cast down-right on the LCD.
 // Single pass, GLSL ES 1.00 compatible (RetroArch's gl driver on GLES/KMS).

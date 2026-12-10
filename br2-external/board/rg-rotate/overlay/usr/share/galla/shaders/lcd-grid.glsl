@@ -1,3 +1,4 @@
+// galla-name: LCD grid
 // LCD grid: darkens the gaps between source pixels so a handheld game looks like it is on a pixel-cell LCD (GBA style).
 // Single pass, GLSL ES 1.00 compatible (RetroArch's gl driver on GLES/KMS).
 #pragma parameter GRID_STRENGTH "Grid darkness" 0.40 0.0 1.0 0.05

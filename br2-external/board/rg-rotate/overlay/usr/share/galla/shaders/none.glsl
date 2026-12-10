@@ -1,3 +1,4 @@
+// galla-name: Off
 // Pass-through: draws the game unchanged. Used as the "Off" entry so the in-game menu can cycle shaders.
 #if defined(VERTEX)
 attribute vec4 VertexCoord;
