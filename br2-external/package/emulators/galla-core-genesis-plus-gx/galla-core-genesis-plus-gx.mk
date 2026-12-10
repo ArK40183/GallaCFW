@@ -7,7 +7,7 @@ GALLA_CORE_GENESIS_PLUS_GX_SITE_METHOD = git
 GALLA_CORE_GENESIS_PLUS_GX_LICENSE = Non-commercial (see LICENSE.txt in the source)
 
 define GALLA_CORE_GENESIS_PLUS_GX_BUILD_CMDS
-	$(call GALLA_LIBRETRO_BUILD,Makefile.libretro)
+	$(call GALLA_LIBRETRO_BUILD,Makefile.libretro,-O3 -fno-plt)
 endef
 
 define GALLA_CORE_GENESIS_PLUS_GX_INSTALL_TARGET_CMDS
