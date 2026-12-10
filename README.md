@@ -12,6 +12,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Drop-in ROMs:** put games anywhere under `roms/`, at any depth. No fixed system folders ([ROMs](#roms)).
 - **21 systems out of the box:** NES / Famicom Disk System, Super Nintendo, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, PICO-8, Sega Saturn ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
+- **Drop-in shaders:** built-in Off / LCD grid / DMG (Game Boy) screen shaders, and any `.glsl` or `.glslp` you put in `ROMS:/galla/shaders/` shows up in the shader list automatically ([Shaders](#shaders)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
 - **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
 - **Safe updates without reflashing:** drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
@@ -124,6 +125,17 @@ Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally
 2. Reboot. A progress bar shows under the logo, then the device reboots itself.
 
 The tar holds `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. `S35galla-update` rejects anything else, verifies checksums, needs enough free space and a battery of 25%+ (or charging), and swaps files in atomically. A rejected tar becomes `update.tar.failed`; the reason is in `ROMS:/update/update.log`. U-Boot, the SPL and ROMS are never touched. The running build is shown under Information > Device Details.
+
+## Shaders
+
+Pick one under **Settings > Customisation > Shader** (Left/Right or A), or cycle them from the in-game menu. Built in: Off, LCD grid and DMG (Game Boy).
+
+Shaders are found automatically, with nothing to register:
+
+- **On the SD card:** drop a `.glsl` (single pass) or a `.glslp` preset, plus any files it uses, into `ROMS:/galla/shaders/`. A bare `.glsl` gets a single-pass preset generated for it. A card shader with the same name as a built-in one replaces it.
+- **In the source tree:** put the same files in `br2-external/board/rg-rotate/overlay/usr/share/galla/shaders/`.
+
+The menu name is the file name (`my-shader.glsl` shows as "My shader"). To set a nicer one, put `// galla-name: My Shader` in the first lines of the `.glsl`. Shaders must be GLSL ES 1.00 (see `lcd-grid.glsl` for the layout). At game start `galla-session` copies both folders into `/run/galla/shaders`, which RetroArch cycles through.
 
 ## Boot logo
 
