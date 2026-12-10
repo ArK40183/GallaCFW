@@ -5,6 +5,8 @@ t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/lib" "$t/roms/cores"
 touch "$t/lib/snes9x_libretro.so" "$t/lib/fceumm_libretro.so" "$t/roms/cores/snes9x2010_libretro.so"
 printf 'snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc\nnes|NES|NES|fceumm_libretro.so|.nes\n' >"$t/cores.conf"
+mkdir -p "$t/pack"
+export PACK_DIR="$t/pack"   # stands in for /mnt/GALLA/cores (built-in cores moved out of the initramfs)
 export CORE_DIR="$t/lib" ROMS="$t/roms" CORES_CONF="$t/cores.conf" CORELIST_CONF="$here/../src/corelist.conf"
 c="sh $here/../src/galla-coreinst"
 fail=0
@@ -31,6 +33,18 @@ $c install nestopia_libretro.so 2>/dev/null; check "install missing fails" "$?" 
 $c install '../evil' 2>/dev/null; check "bad name rejected" "$?" "1"
 $c use snes nothere_libretro.so 2>/dev/null; check "use uninstalled fails" "$?" "1"
 check "find builtin" "$($c find fceumm_libretro.so)" "$t/lib/fceumm_libretro.so"
+
+# a built-in core that was moved to the boot partition (pack dir) still counts as built in and installed
+printf 'n64|Nintendo 64|N64|mupen64plus_next_libretro.so|.z64\n' >>"$t/cores.conf"
+check "packed builtin missing" "$(row n64 mupen64plus_next_libretro.so)" "1|missing"
+touch "$t/pack/mupen64plus_next_libretro.so"
+check "packed builtin default" "$(row n64 mupen64plus_next_libretro.so)" "1|default"
+check "find packed" "$($c find mupen64plus_next_libretro.so)" "$t/pack/mupen64plus_next_libretro.so"
+check "default packed" "$($c default n64)" "$t/pack/mupen64plus_next_libretro.so"
+touch "$t/lib/mupen64plus_next_libretro.so"
+check "initramfs wins over pack" "$($c find mupen64plus_next_libretro.so)" "$t/lib/mupen64plus_next_libretro.so"
+rm -f "$t/lib/mupen64plus_next_libretro.so" "$t/pack/mupen64plus_next_libretro.so"
+check "default names initramfs path when absent" "$($c default n64)" "$t/lib/mupen64plus_next_libretro.so"
 
 # Every configured system must appear in the installer (its built-in core is
 # always listed); every optional catalog entry must refer to a configured system.
