@@ -656,8 +656,8 @@ static void menu_pick(void)
 		menu_close();
 		break;
 	case IT_SHADER:
-		/* Toggle the game's shader (off / LCD grid / DMG). The menu stays up so the change is visible behind it.
-		 * RetroArch cycles the presets in /usr/share/galla/shaders; there are three (dmg, lcd-grid, none). */
+		/* Toggle the game's shader to the next one. The menu stays up so the change is visible behind it.
+		 * galla-session gathers the built-in and SD card shaders into one folder and RetroArch cycles its presets. */
 		ra_send("SHADER_NEXT\n");
 		break;
 	case IT_QUIT:
