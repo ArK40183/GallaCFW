@@ -12,6 +12,11 @@
 #  - USE_LUA=OFF: Lua scripting is a standalone-frontend feature.
 #  - The arm64 dynarec is picked from CMAKE_SYSTEM_PROCESSOR (aarch64), which Buildroot's toolchain file sets.
 #  - Compiler flags: Buildroot's own, plus -O3 like the other cores (Buildroot's Release type adds no -O level).
+#  - BUILD_SHARED_LIBS=OFF: Buildroot's cmake-package passes BUILD_SHARED_LIBS=ON on shared-lib systems, which made
+#    flycast's bundled deps (Boost.Nowide at least) build as shared libraries. The core then needed nowide.so.11.3.0
+#    at load time, which is never installed, so RetroArch failed to open the core. Build them static (PIC) so they
+#    are linked into flycast_libretro.so. The install step below also fails the build if the core needs a library
+#    that is not on the target.
 #  - Out-of-source build; the .so's location in the build tree has moved between releases, so install finds it.
 GALLA_CORE_FLYCAST_VERSION = v2.7
 GALLA_CORE_FLYCAST_SITE = https://github.com/flyinghead/flycast.git
@@ -33,13 +38,22 @@ GALLA_CORE_FLYCAST_CONF_OPTS = \
 	-DUSE_HOST_LIBZIP=OFF \
 	-DUSE_HOST_GLSLANG=OFF \
 	-DBUILD_TESTING=OFF \
+	-DBUILD_SHARED_LIBS=OFF \
+	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -O3 -fno-plt" \
 	-DCMAKE_CXX_FLAGS="$(TARGET_CXXFLAGS) -O3 -fno-plt"
 
 define GALLA_CORE_FLYCAST_INSTALL_TARGET_CMDS
 	so=$$(find $(@D)/buildroot-build -type f \( -name flycast_libretro.so -o -name libflycast_libretro.so \) | head -n 1); \
 	test -n "$$so" || { echo "flycast_libretro.so was not built" >&2; exit 1; }; \
-	$(INSTALL) -D -m 0755 "$$so" $(TARGET_DIR)/usr/lib/libretro/flycast_libretro.so
+	$(INSTALL) -D -m 0755 "$$so" $(TARGET_DIR)/usr/lib/libretro/flycast_libretro.so; \
+	missing=0; \
+	for lib in $$($(TARGET_READELF) -d "$$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do \
+		if [ -z "$$(find $(TARGET_DIR)/lib $(TARGET_DIR)/usr/lib -maxdepth 1 -name "$$lib" 2>/dev/null | head -n 1)" ]; then \
+			echo "flycast_libretro.so needs $$lib, which is not on the target" >&2; missing=1; \
+		fi; \
+	done; \
+	test $$missing = 0
 endef
 
 $(eval $(cmake-package))
