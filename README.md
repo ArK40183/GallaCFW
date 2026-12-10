@@ -1,6 +1,6 @@
 # GallaOS (GallaCFW)
 
-Minimal Buildroot-based Linux emulation CFW for the Anbernic RG Rotate (Unisoc UMS512/T618).
+GallaOS is a minimal Buildroot-based Linux emulation CFW for the Anbernic RG Rotate (Unisoc UMS512/T618).
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd) (branch `rg-rotate`,
 `ums512_defconfig`, DTB `ums512-rg-rotate.dtb`), as used by [`beebono/rg-rotate-linux`](https://github.com/beebono/rg-rotate-linux).
