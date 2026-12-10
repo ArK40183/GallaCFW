@@ -50,7 +50,7 @@ hat_of() {
 
 # $1 = joydev axis number of the hat (or -1). stdin: sysfs capabilities/key (hex words, most significant first) -> binds on stdout
 binds() {
-	awk -v bpl="$BPL" -v hat="${1:--1}" -v spec="$SPEC" -v du="$m_up" -v dd="$m_down" -v dl="$m_left" -v dr="$m_right" '
+	awk -v bpl="$BPL" -v hat="${1:--1}" -v stick="${GALLA_STICK_FROM_DPAD:-0}" -v spec="$SPEC" -v du="$m_up" -v dd="$m_down" -v dl="$m_left" -v dr="$m_right" '
 	BEGIN {
 		BIT[0] = 1; BIT[1] = 2; BIT[2] = 4; BIT[3] = 8     # no "2 ^ b": BusyBox awk without libm rejects ^
 		# Pad buttons (input_player1_<name>_btn). No analog sticks (no axes); L3/R3 are bound only if the pad reports them.
@@ -99,6 +99,14 @@ binds() {
 			if (hk) name = substr(name, 4)
 			key = hk ? "input_" name : "input_player1_" name
 			printf "%s_btn = \"%s\"\n", key, v
+			# N64 (GALLA_STICK_FROM_DPAD=1): the pad has no analog stick, so also drive the left stick from the d-pad, using the SAME
+			# source as the d-pad bind above (joydev button, or hat axis), so it stays right when the pad is remapped or has a hat.
+			sk = (name == "up") ? "l_y_minus" : (name == "down") ? "l_y_plus" : (name == "left") ? "l_x_minus" : (name == "right") ? "l_x_plus" : ""
+			if (stick == 1 && !hk && sk != "") {
+				k2 = (name == "up") ? 0 : (name == "down") ? 1 : (name == "left") ? 2 : 3
+				if (v != "nul") printf "input_player1_%s_btn = \"%s\"\n", sk, v
+				else if (hat >= 0) printf "input_player1_%s_axis = \"%s%d\"\n", sk, (k2 % 2 == 0) ? "-" : "+", (k2 < 2) ? hat + 1 : hat
+			}
 			# No joydev button for this input. If it is a d-pad direction (or a hotkey bound to one) there are two ways out:
 			# - the pad has a hat (ABS_HAT0X/Y): joydev reports it as two axes, bound with _axis = "-N" / "+N"
 			# - the d-pad is plain KEY_UP/DOWN/LEFT/RIGHT (codes below BTN_MISC, which joydev never exposes): the RetroArch
