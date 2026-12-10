@@ -41,7 +41,7 @@ rm -f "$q"
 
 # take the libraries only Dolphin and cage use out of the initramfs (the copies in the bundle are the ones used)
 for g in 'libQt6*' 'libwlroots*' 'libseat*' 'libinput*' 'libxkbcommon*' 'libpixman*' 'libicu*' 'libdouble-conversion*' \
-	'libb2*' 'libmd4c*' 'libpcre2-16*' 'libwayland-server*' 'libwayland-cursor*' 'libdisplay-info*' 'libliftoff*'; do
+	'libb2*' 'libpugixml*' 'libmd4c*' 'libpcre2-16*' 'libwayland-server*' 'libwayland-cursor*' 'libdisplay-info*' 'libliftoff*'; do
 	rm -f "$T"/usr/lib/$g "$T"/lib/$g 2>/dev/null || true
 done
 rm -rf "$T/usr/lib/cmake" "$T/usr/lib/qt6/mkspecs" 2>/dev/null || true

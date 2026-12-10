@@ -8,6 +8,8 @@
 #    Dolphin itself, and Mesa/Panfrost here has GLES only, so the OpenGL backend must run as GLES (GFX.ini PreferGLES,
 #    seeded by galla-triforce). Vulkan is off: Panfrost on the Mali-G52 has no Vulkan driver.
 #  - The ARM64 JIT is selected from the target architecture.
+#  - pugixml comes from Buildroot: Dolphin's bundled copy fails to configure ("non-existent target pugixml-static")
+#    with the pugixml revision its submodule pins, and the system copy is picked up automatically via pkg-config.
 #  - Nothing in this package stays in the initramfs: board/rg-rotate/offload-dolphin.sh packs it, with cage and every
 #    library only they need, into dolphin.sqfs.
 GALLA_DOLPHIN_VERSION = 2609b
@@ -18,7 +20,7 @@ GALLA_DOLPHIN_LICENSE = GPL-2.0+
 GALLA_DOLPHIN_LICENSE_FILES = COPYING
 GALLA_DOLPHIN_SUPPORTS_IN_SOURCE_BUILD = NO
 GALLA_DOLPHIN_DEPENDENCIES = host-pkgconf host-squashfs libgles libegl qt6base qt6svg qt6wayland dbus \
-	wayland cage alsa-lib libevdev udev zlib
+	wayland cage alsa-lib libevdev udev zlib pugixml
 
 GALLA_DOLPHIN_CONF_OPTS = \
 	-DENABLE_QT=ON \
