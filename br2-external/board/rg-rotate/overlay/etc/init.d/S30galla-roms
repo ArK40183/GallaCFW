@@ -71,7 +71,6 @@ setup() {
 	[ -n "$disk" ] || { status "no-sd"; return 0; }
 	dev=/dev/$disk
 	created=0; repaired=0
-	mount_boot "$disk"
 
 	if pn="$(find_roms "$disk")"; then
 		part=/dev/$pn
@@ -96,6 +95,11 @@ setup() {
 		fi
 		created=1
 	fi
+
+	# Only now: while any partition of the disk is mounted, the kernel refuses to re-read the partition
+	# table (BLKRRPART returns EBUSY), so mounting the boot partition before the ROMS partition has been
+	# created would stop the new partition from ever appearing.
+	mount_boot "$disk"
 
 	: >/run/galla/mount.log
 	if ! mount_roms; then
