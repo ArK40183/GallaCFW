@@ -191,6 +191,8 @@ GMEOF
 		shader=none; [ -f /mnt/ROMS/galla/shader ] && read -r shader < /mnt/ROMS/galla/shader
 		case "$shader" in ''|.*|*[!A-Za-z0-9._-]*) shader=none ;; esac
 		[ -f "$shdir/$shader.glslp" ] || shader=none
+		# RetroArch keeps the first occurrence of a key, so make sure nothing earlier in the file sets these
+		sed -i -e '/^video_shader_enable[ =]/d' -e '/^video_shader_dir[ =]/d' -e '/^video_shader[ =]/d' "$cfg"
 		cat >>"$cfg" <<SHEOF
 video_shader_enable = "true"
 video_shader_dir = "$shdir"
