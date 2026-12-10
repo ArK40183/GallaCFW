@@ -143,11 +143,14 @@ while :; do
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
 				/run/galla/input.cfg /etc/galla/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
 		fi
-		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. If the
-		# render fails there is simply no overlay, and galla-gamemenu then never opens a menu it could not show.
-		rm -rf /run/galla/gamemenu
+		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. The render is
+		# skipped when the screens in /run/galla/gamemenu are already for this game and colour scheme (relaunching a game is
+		# instant); if it fails there is simply no overlay (the renderer removes the old cfg first), and galla-gamemenu then
+		# never opens a menu it could not show. ROMS:/galla/menu-anim = 0 turns the slide/glide animation off.
 		gtitle="${rom##*/}"; gtitle="${gtitle%.*}"
 		if [ "$sys" = "retroarch" ]; then
+			# no side-menu overlay for this run: drop the cfg so galla-gamemenu does not drive an overlay that was never loaded
+			rm -f /run/galla/gamemenu/gamemenu.cfg /run/galla/gamemenu/.key
 			# RetroArch's own menu is the UI here: no side-menu overlay, and the entries the game config hides are shown
 			sed -i -e 's/^menu_show_load_core = .*/menu_show_load_core = "true"/' \
 				-e 's/^menu_show_configurations = .*/menu_show_configurations = "true"/' "$cfg"
