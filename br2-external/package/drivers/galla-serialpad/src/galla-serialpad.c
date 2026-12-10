@@ -67,9 +67,10 @@ static int key_index(const char *name)
 
 static void default_config(void)
 {
-	/* UNVERIFIED placeholder layout: AA 55 <mask lo> <mask hi> <xor8>. Replace it from --dump output. */
+	/* UNVERIFIED placeholder layout: AA 55 <mask b0> <mask b1> <mask b2> <xor8>. Replace it from --dump output.
+	 * The mask needs 3 bytes: the 17 keys use bits 0-16, so a 2-byte mask could never report the last one (right). */
 	sync_b[0] = 0xAA; sync_b[1] = 0x55; nsync = 2;
-	frame_len = 5; mask_off = 2; mask_len = 2; checksum = CK_XOR8;
+	frame_len = 6; mask_off = 2; mask_len = 3; checksum = CK_XOR8;
 	for (int i = 0; i < MAXBITS; i++) bit_key[i] = -1;
 	for (int i = 0; i < NKEYS; i++) bit_key[i] = i;   /* bit n = n-th key in PAD[] order */
 }
