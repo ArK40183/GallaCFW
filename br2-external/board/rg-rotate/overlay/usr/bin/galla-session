@@ -19,6 +19,9 @@ DB_AWK='BEGIN {
 	for (k = 1; k < 40; k += 2) { s = s + t / k; t = t * z2 }
 	printf "%.1f", 20 * (2 * s + e * 0.693147181) / 2.302585093
 }'
+# cfg_set <key> <value>: set a key in this launch's $cfg. RetroArch keeps the FIRST occurrence of a key, so an earlier line
+# (from the base file) would win over an appended one: drop it first, then append.
+cfg_set() { sed -i "/^$1[ =]/d" "$cfg"; printf '%s = "%s"\n' "$1" "$2" >>"$cfg"; }
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null && NICE="nice -n -5"
 
 # Game-time performance: pin the CPU to its top clock while a game runs, remembering the old governors so the
@@ -91,6 +94,7 @@ gpu_fault() {
 }
 
 
+repjob=""
 while :; do
 	rm -f /run/galla/launch
 	/usr/bin/galla-ui
@@ -98,6 +102,8 @@ while :; do
 
 	if [ -s /run/galla/launch ]; then
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
+		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
+		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
 		if [ "$sys" = "app" ]; then
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue
@@ -202,6 +208,21 @@ video_shader_enable = "$shon"
 video_shader_dir = "$shdir"
 video_shader = "$shdir/$shader.glslp"
 SHEOF
+		# Sega Saturn (Yabause) profile. The core is a software renderer with an SH2 interpreter (it has no dynarec on
+		# aarch64), so it is the most CPU-bound system here and its frame time swings a lot between scenes.
+		#  - audio_latency 128 ms: a deeper buffer rides out slow frames without crackle (64 ms is RetroArch's default)
+		#  - frameskip on: when a frame runs late the core skips drawing the next one instead of slowing the game down
+		#  - 4 render threads (the core's default, written out so it is easy to change)
+		# The core options live in ROMS:/galla/saturn-core-options.cfg, created once and never overwritten, so edit it
+		# from a PC (e.g. yabause_frameskip = "disabled", yabause_numthreads = "2"). Delete it to get these defaults back.
+		case "${core##*/}" in
+			yabause_libretro.so)
+				cfg_set audio_latency 128
+				sopt=/mnt/ROMS/galla/saturn-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+		esac
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
 		rm -f /run/galla/ra.cmd; mkfifo /run/galla/ra.cmd
@@ -219,7 +240,10 @@ SHEOF
 		# Live debug: snapshot state to the card every 4 s for ~90 s, so a hung game (grey screen, forced power-off)
 		# still leaves ROMS:/galla/live-debug.log behind. Ends by itself, and is killed when the game exits normally.
 		: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
-		( n=0; while [ $n -lt 15 ]; do
+		# Only the first ~20 s by default (that is where a hung GPU path shows up) so the card is not being written and
+		# sync'ed while the game plays; touch ROMS:/galla/debug to keep it going for ~60 s.
+		dbgn=5; [ -f /mnt/ROMS/galla/debug ] && dbgn=15
+		( n=0; while [ $n -lt $dbgn ]; do
 			sleep 4; n=$((n + 1))
 			{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
 			  echo "-- retroarch.log (last 12)"; tail -n 12 /run/galla/retroarch.log 2>/dev/null
@@ -278,7 +302,7 @@ SHEOF
 				*) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;;
 			esac
 			dbase="$(dmesg 2>/dev/null | wc -l)"
-			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
+			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M XDG_RUNTIME_DIR=/run/galla \
 				$NICE retroarch -v --config "$cfg" $extra "$@" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
 			verdict=hung; i=0; limit=60                                  # ~15 s for video to come up ...
@@ -337,9 +361,11 @@ SHEOF
 		perf_off
 		rm -f /run/galla/ra.cmd /run/galla/ra.vol
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
+		# Written in the background so the launcher is back on screen at once; the next launch waits for it (see above).
+		( { perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
-		dump_dmesg last
+		dump_dmesg last ) &
+		repjob=$!
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi
