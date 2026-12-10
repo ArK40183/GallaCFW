@@ -1,850 +1,178 @@
-/*
- * galla-gamemenu: the in-game side menu.
- *
- * While RetroArch runs, a quick tap of the pad's Menu button (BTN_MODE) pauses the game and shows a menu on the
- * left edge of the screen: Resume / Restart / Shader / Quit. D-pad Up/Down moves, A (or Start) picks, B (or Menu again) resumes.
- * Holding Menu together with another button is untouched: those are RetroArch's hotkeys (Menu+Start exit, ...).
- *
- * How it works. RetroArch here is built without networking, so its only remote control is the command FIFO
- * /run/galla/ra.cmd that galla-session creates for every game (the same one galla-volkeys uses for the volume).
- *   - pause / resume   PAUSE_TOGGLE
- *   - restart          RESET
- *   - quit             QUIT (galla-session then goes back to the launcher)
- *   - the panel        a RetroArch image overlay (/run/galla/gamemenu/gamemenu.cfg) with 1 + NITEMS screens:
- *                      0 = nothing, 1.. = the panel with that item highlighted, in selection order. Moving the
- *                      selection (or opening/closing) is one OVERLAY_GOTO <screen> command, a command our RetroArch
- *                      patch adds, so every move is a single frame in both directions with nothing shown in between.
- *
- * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
- * (gradient background and embers, header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
- * and writes the screens and the overlay cfg. galla-session runs it before every game, so the menu follows the item table and shows the game's name.
- * Add an entry to ITEMS (and a case in menu_pick) and the panel, the screen count and the navigation follow.
- * The pad is read from evdev without grabbing it, so the launcher, RetroArch and this all see the same events.
- *
- * Off-device test: tests/gamemenu-test.sh (builds this file with -DGAMEMENU_TEST and a fake RetroArch).
- */
-#define _GNU_SOURCE
-#include <dirent.h>
-#include <fcntl.h>
-#include <linux/input.h>
-#include <math.h>
-#include <poll.h>
-#include <signal.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
-#include <sys/ioctl.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
-#include <zlib.h>
+/* Off-device test of galla-gamemenu: the renderer (screen set, cfg, cache) and the menu logic (which OVERLAY_GOTO / pause
+ * commands go to RetroArch, and in what order). The real I/O with RetroArch is replaced by recording stubs.
+ * Built and run by gamemenu-test.sh. */
+#define GAMEMENU_TEST
+#define ROMS_ROOT "/nonexistent-roms"
+#include "../src/galla-gamemenu.c"
+#include <assert.h>
+#include <stdarg.h>
+#include <ftw.h>
 
-#include "galla-pixel.h"   /* the launcher's font (copied next to this file by the package) */
+static char sent[64][48];
+static int nsent, anim_on = 1;
 
-#define FIFO      "/run/galla/ra.cmd"
-#define RA_LOG    "/run/galla/retroarch.log"
-#define MAXPADS   4
-#define CMD_MIN_US 20000  /* let RetroArch enter its stdin command reader before checking the FIFO */
-#define CMD_DRAIN_MS 350  /* never let a slow/frozen core stall the input daemon for seconds */
-#define OVERLAY_DIR "/run/galla/gamemenu"
-
-enum { IT_RESUME, IT_RESTART, IT_SHADER, IT_QUIT, NITEMS };
-/* Overlay screens: 0 = hidden, then one per item in selection order. OVERLAY_GOTO jumps to any of them directly. */
-#define OVERLAYS (1 + NITEMS)
-
-static const struct { const char *file, *label; } ITEMS[NITEMS] = {
-	[IT_RESUME]  = { "resume",  "Resume" },
-	[IT_RESTART] = { "restart", "Restart" },
-	[IT_SHADER]  = { "shader",  "Shader" },
-	[IT_QUIT]    = { "quit",    "Quit" },
-};
-
-static struct {
-	int pid;         /* the RetroArch this state belongs to (0 = no game) */
-	int open;        /* menu showing */
-	int sel;         /* highlighted item */
-	int shown;       /* overlay screen RetroArch is on (0..OVERLAYS-1) */
-	int paused;      /* RetroArch is paused (by us or by the Menu+A hotkey) */
-	int menu_down;   /* Menu button currently held */
-	int chord;       /* another button was pressed while Menu was held */
-	int armed;       /* A/Start/B pressed while the menu was up: it acts on release (see on_key) */
-	int dpad_held[2]; /* Up/Down physical state, including presses made before the menu opens */
-	int dpad_blocked[2]; /* Ignore repeats from a direction already held when the menu opened */
-} g;
-
-
-/* ---- panel renderer ----
- * GallaUI's own widgets, ported 1:1 from galla-ui.c: the same 240x240 logical canvas, palette (tinted by the launcher's
- * saved color scheme), pixel-rounded boxes with hard drop shadows, 1px text shadow, bold title, header rule, list rows
- * (accent box + light border on the selection, striped rows otherwise) and the footer with white button caps. It is
- * written scaled up 3x (nearest) to the Rotate's 720x720 screen, so RetroArch shows it 1:1 with no smoothing. */
-#define LOGICAL 240
-#define SCALE   3
-#define PANEL_W 132
-#define MARGIN  8
-#define ROW_H   24                      /* GallaUI's "Large" list row */
-#define LIST_Y  40
-#define FOOT_Y  (LOGICAL - MARGIN - 11)
-#ifndef ROMS_ROOT
-#define ROMS_ROOT "/mnt/ROMS"
-#endif
-#define THEME_FILE ROMS_ROOT "/galla/colorscheme"
-
-typedef struct { uint8_t r, g, b; } Rgb;
-
-/* GallaUI's color schemes: the art is red, the others turn its hue while keeping each color's brightness */
-static const struct { const char *name; int hue; float sat; } THEMES[] = {
-	{ "Crimson", 0, 1.f },   { "Orange", 28, 1.f },  { "Gold", 48, 1.f },
-	{ "Green", 135, .85f },  { "Teal", 182, .9f },   { "Blue", 223, .9f },
-	{ "Purple", 275, .85f }, { "Pink", 330, .85f },  { "Mono", 0, 0.f },
-};
-#define NTHEME ((int)(sizeof(THEMES) / sizeof(*THEMES)))
-static int theme;
-static Rgb K_BLACK, K_SHADE, K_WHITE, K_DIM, K_MUTE, K_RED, K_REDL, K_REDM, K_REDD;
-
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
-
-static Rgb tint(Rgb c)
+static int ra_pid(void) { return 7; }
+static int ra_ready(int pid) { (void)pid; return 1; }
+static int overlay_ready(void) { return 1; }
+static int overlay_anim(void) { return anim_on; }
+static int ra_send(const char *cmd)
 {
-	float r = c.r, g = c.g, b = c.b, v[3];
-	float hi = fmaxf(r, fmaxf(g, b)), lo = fminf(r, fminf(g, b)), d = hi - lo;
-	float h = d <= 0 ? 0 : hi == r ? 60 * (g - b) / d : hi == g ? 120 + 60 * (b - r) / d : 240 + 60 * (r - g) / d;
-	float want = .299f * r + .587f * g + .114f * b, got;
+	assert(nsent < 64);
+	snprintf(sent[nsent++], sizeof(sent[0]), "%s", cmd);
+	return 0;
+}
 
-	if (!theme) return c;
-	h = fmodf(h + THEMES[theme].hue + 720, 360);
-	d *= THEMES[theme].sat;
-	for (int i = 0; i < 3; i++) {
-		float k = fmodf((i == 0 ? 5 : i == 1 ? 3 : 1) + h / 60, 6);
-		v[i] = hi - d * clampf(fminf(k, 4 - k), 0, 1);
+static int fails;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+
+/* expect the commands sent since the last call to be exactly these (each "\n"-terminated here) */
+static void expect(const char *what, int n, ...)
+{
+	va_list ap;
+	char want[48];
+
+	va_start(ap, n);
+	if (nsent != n) { fprintf(stderr, "FAIL %s: %d commands, wanted %d\n", what, nsent, n); fails++; }
+	for (int i = 0; i < n; i++) {
+		snprintf(want, sizeof(want), "%s\n", va_arg(ap, const char *));
+		if (i < nsent && strcmp(sent[i], want)) { fprintf(stderr, "FAIL %s: #%d is %s wanted %s", what, i, sent[i], want); fails++; }
 	}
-	got = .299f * v[0] + .587f * v[1] + .114f * v[2];
-	for (int i = 0; i < 3; i++) {
-		if (got > want) v[i] *= want / got;
-		else if (got < 255) v[i] += (255 - v[i]) * (want - got) / (255 - got);
-	}
-	return (Rgb){ (uint8_t)(v[0] + .5f), (uint8_t)(v[1] + .5f), (uint8_t)(v[2] + .5f) };
+	va_end(ap);
+	nsent = 0;
+}
+static const char *goto_s(int screen)
+{
+	static char b[8][24];
+	static int k;
+
+	k = (k + 1) & 7;
+	snprintf(b[k], sizeof(b[k]), "OVERLAY_GOTO %d", screen);
+	return b[k];
 }
 
-static void palette(void)
-{
-	char v[32] = "";
-	FILE *f = fopen(THEME_FILE, "r");
+static int rm_cb(const char *p, const struct stat *st, int t, struct FTW *w) { (void)st; (void)t; (void)w; return remove(p); }
 
-	theme = 0;
-	if (f) {
-		if (fgets(v, sizeof(v), f)) {
-			v[strcspn(v, "\r\n")] = 0;
-			for (int i = 0; i < NTHEME; i++) if (!strcasecmp(v, THEMES[i].name)) theme = i;
-		}
-		fclose(f);
-	}
-	K_BLACK = tint((Rgb){ 8, 0, 3 });       K_SHADE = tint((Rgb){ 24, 0, 6 });
-	K_WHITE = tint((Rgb){ 255, 244, 244 }); K_DIM   = tint((Rgb){ 216, 168, 172 });
-	K_MUTE  = tint((Rgb){ 150, 84, 92 });   K_RED   = tint((Rgb){ 232, 40, 52 });
-	K_REDL  = tint((Rgb){ 255, 112, 120 }); K_REDM  = tint((Rgb){ 150, 18, 32 });
-	K_REDD  = tint((Rgb){ 74, 8, 18 });
+static int png_ok(const char *path, int w, int h)
+{
+	unsigned char b[24];
+	FILE *f = fopen(path, "rb");
+	int ok;
+
+	if (!f) return 0;
+	ok = fread(b, 1, 24, f) == 24 && !memcmp(b, "\x89PNG\r\n\x1a\n", 8);
+	fclose(f);
+	return ok && ((b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) == w) && ((b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) == h);
 }
 
-static uint8_t canvas[LOGICAL * LOGICAL * 4];
-
-/* source-over blend into the RGBA canvas (straight alpha) */
-static void put(int x, int y, Rgb c, int a)
+static int count_files(const char *dir, const char *suffix)
 {
-	uint8_t *p;
-	int da, oa;
-
-	if (x < 0 || y < 0 || x >= LOGICAL || y >= LOGICAL || a <= 0) return;
-	p = canvas + (y * LOGICAL + x) * 4;
-	da = p[3];
-	oa = a + da * (255 - a) / 255;
-	if (!oa) return;
-	p[0] = (c.r * a + p[0] * da * (255 - a) / 255) / oa;
-	p[1] = (c.g * a + p[1] * da * (255 - a) / 255) / oa;
-	p[2] = (c.b * a + p[2] * da * (255 - a) / 255) / oa;
-	p[3] = oa;
-}
-
-static void rect_a(int x, int y, int w, int h, Rgb c, int a)
-{
-	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) put(x + i, y + j, c, a);
-}
-static void rect(int x, int y, int w, int h, Rgb c) { rect_a(x, y, w, h, c, 255); }
-
-static void pbox(int x, int y, int w, int h, Rgb fill, Rgb border)   /* bordered box with notched corners */
-{
-	rect(x + 1, y, w - 2, h, border);
-	rect(x, y + 1, w, h - 2, border);
-	rect(x + 1, y + 1, w - 2, h - 2, fill);
-}
-static void pshadow(int x, int y, int w, int h, int a) { rect_a(x + 2, y + 2, w, h, K_BLACK, a); }   /* hard drop shadow */
-
-enum { T_L = 0, T_C = 1, T_R = 2, T_BOLD = 4, T_FLAT = 8 };
-
-/* Titles are UTF-8 file names: decode them like the launcher does, folding accented Latin-1 letters to plain ones, so
- * "Pokémon" is not drawn as "Pok??mon". */
-static int utf8_next(const char **pp)
-{
-	const unsigned char *p = (const unsigned char *)*pp;
-	int c = *p, n, cp;
-
-	if (c < 0x80) { *pp += 1; return c; }
-	if ((c & 0xE0) == 0xC0) { n = 1; cp = c & 0x1F; }
-	else if ((c & 0xF0) == 0xE0) { n = 2; cp = c & 0x0F; }
-	else if ((c & 0xF8) == 0xF0) { n = 3; cp = c & 0x07; }
-	else { *pp += 1; return '?'; }
-	for (int i = 1; i <= n; i++) {
-		if ((p[i] & 0xC0) != 0x80) { *pp += i; return '?'; }
-		cp = (cp << 6) | (p[i] & 0x3F);
-	}
-	*pp += n + 1;
-	return cp;
-}
-
-static int glyph_of(int cp)
-{
-	static const char fold[] =
-		"AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYTs"
-		"aaaaaaaceeeeiiii" "dnooooo/ouuuuyty";
-
-	if (cp >= 0xC0 && cp <= 0xFF) cp = fold[cp - 0xC0];
-	if (cp >= 32 && cp < 127) return cp - 32;
-	return '?' - 32;
-}
-
-static int text_len(const char *s)
-{
+	DIR *d = opendir(dir);
+	struct dirent *e;
 	int n = 0;
 
-	while (*s) { utf8_next(&s); n++; }
+	while (d && (e = readdir(d))) {
+		size_t l = strlen(e->d_name), m = strlen(suffix);
+		if (l > m && !strcmp(e->d_name + l - m, suffix)) n++;
+	}
+	if (d) closedir(d);
 	return n;
 }
 
-static int text_w(const char *s, int sc, int fl)
+static void test_render(void)
 {
-	int n = text_len(s);
-
-	return n ? n * (PXF_ADV + ((fl & T_BOLD) ? 1 : 0)) * sc - sc : 0;
-}
-
-static void glyph(int gi, int x, int y, int sc, Rgb c, int a)
-{
-	for (int row = 0; row < PXF_H; row++)
-		for (int bit = 0; bit < PXF_W; bit++)
-			if (px_font[gi][row] & (1 << (PXF_W - 1 - bit))) rect_a(x + bit * sc, y + row * sc, sc, sc, c, a);
-}
-
-static void run(const char *s, int sc, Rgb c, int x, int y, int bold, int a)
-{
-	while (*s) {
-		int gi = glyph_of(utf8_next(&s));
-
-		glyph(gi, x, y, sc, c, a);
-		if (bold && !PXF_NOSMEAR(gi)) glyph(gi, x + sc, y, sc, c, a);   /* the smear would fill the gaps in m and w */
-		x += (PXF_ADV + (bold ? 1 : 0)) * sc;
-	}
-}
-
-/* y is the top of the capitals; drawn with GallaUI's 1-logical-pixel shadow */
-static void text(const char *s, int sc, Rgb c, int x, int y, int fl)
-{
-	int w;
-
-	if (!s || !*s) return;
-	w = text_w(s, sc, fl);
-	if (fl & T_R) x -= w; else if (fl & T_C) x -= w / 2;
-	if (!(fl & T_FLAT)) run(s, sc, K_SHADE, x + sc, y + sc, fl & T_BOLD, 255 * 7 / 10);
-	run(s, sc, c, x, y, fl & T_BOLD, 255);
-}
-
-static void fit_text(const char *s, int sc, int maxw, char *out, size_t n)
-{
-	const char *p = s;
-	int keep;
-
-	snprintf(out, n, "%s", s);
-	if (text_w(out, sc, 0) <= maxw) return;
-	keep = (maxw + sc) / (PXF_ADV * sc) - 3;
-	if (keep < 1) keep = 1;
-	for (int i = 0; i < keep && *p; i++) utf8_next(&p);
-	snprintf(out, n, "%.*s...", (int)(p - s), s);
-}
-
-/* "Super Mario Land (World) [!]" -> "Super Mario Land": the same name the launcher shows */
-static void clean_title(const char *stem, char *out, size_t n)
-{
-	size_t j = 0;
-	int depth = 0;
-
-	for (const char *p = stem; *p && j + 1 < n; p++) {
-		if (*p == '(' || *p == '[') { depth++; continue; }
-		if (*p == ')' || *p == ']') { if (depth) depth--; continue; }
-		if (depth) continue;
-		out[j++] = (*p == '_') ? ' ' : *p;
-	}
-	out[j] = 0;
-	while (j > 0 && (out[j - 1] == ' ' || out[j - 1] == '\t')) out[--j] = 0;
-	if (!j) snprintf(out, n, "%s", stem);
-}
-
-typedef struct { const char *glyph, *label; } Hint;
-
-static void button_cap(int x, int y, const char *g)
-{
-	rect(x + 1, y, 9, 11, K_WHITE);
-	rect(x, y + 1, 11, 9, K_WHITE);
-	rect(x + 1, y + 9, 9, 2, K_DIM);   /* bottom lip */
-	text(g, 1, K_REDM, x + 3, y + 2, T_FLAT);
-}
-
-static void draw_hints(const Hint *h, int n, int x, int y)
-{
-	for (int i = 0; i < n; i++) {
-		button_cap(x, y, h[i].glyph);
-		x += 15;
-		text(h[i].label, 1, K_WHITE, x, y + 2, T_L);
-		x += text_w(h[i].label, 1, 0) + 10;
-	}
-}
-
-static void draw_header(const char *title)
-{
-	text("Paused", 2, K_WHITE, PANEL_W / 2, 3, T_C | T_BOLD);
-	rect(0, 19, PANEL_W, 1, K_REDM);
-	rect(0, 20, PANEL_W, 1, K_BLACK);
-	if (title && *title) {
-		char name[128], buf[64];
-		clean_title(title, name, sizeof(name));
-		fit_text(name, 1, PANEL_W - 2 * MARGIN, buf, sizeof(buf));
-		text(buf, 1, K_DIM, PANEL_W / 2, 27, T_C);
-	}
-}
-
-/* one list row, as GallaUI's draw_list: the selected row is an accent box with a light border and a shadow */
-static void draw_row(int i, const char *label, int on)
-{
-	const int rw = PANEL_W - 2 * MARGIN, pad = 5;
-	int y = LIST_Y + i * ROW_H, ty = y + (ROW_H - PXF_CAP * 2) / 2;
-	char lab[64];
-
-	if (on) {
-		pshadow(MARGIN, y, rw, ROW_H - 1, 110);
-		pbox(MARGIN, y, rw, ROW_H - 1, K_RED, K_REDL);
-	} else if (i & 1) {
-		rect_a(MARGIN, y, rw, ROW_H - 1, K_REDD, 120);
-	}
-	fit_text(label, 2, rw - 2 * pad, lab, sizeof(lab));
-	text(lab, 2, on ? K_WHITE : K_DIM, MARGIN + pad, ty, T_L);
-}
-
-static void draw_footer(const Hint *h, int n)
-{
-	rect_a(0, FOOT_Y - 6, PANEL_W, LOGICAL - FOOT_Y + 6, K_BLACK, 90);
-	rect(0, FOOT_Y - 6, PANEL_W, 1, K_REDM);
-	draw_hints(h, n, MARGIN, FOOT_Y);
-}
-
-/* GallaUI's background: a black-to-accent diagonal gradient (bright top-left), ordered-dithered into a 6-color ramp,
- * with its drifting embers frozen in place (a still frame: an overlay cannot animate). The gradient is sampled over
- * the full 240-wide screen, so the panel shows the same left slice the launcher does. */
-static void backdrop(void)
-{
-	static const Rgb ramp[6] = {
-		{ 6, 0, 2 }, { 24, 2, 7 }, { 46, 4, 12 }, { 76, 8, 18 }, { 112, 12, 26 }, { 150, 18, 34 },
-	};
-	static const int bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-	uint32_t seed = 0x2545F491u;
-
-	for (int y = 0; y < LOGICAL; y++)
-		for (int x = 0; x < PANEL_W; x++) {
-			float f = 1.f - (x * 0.85f + y) / (LOGICAL * 0.85f + LOGICAL) * 1.55f;
-			float v = clampf(f, 0.f, 1.f) * 5.f;
-			int lv = (int)v;
-
-			if (lv < 5 && (v - lv) * 16.f > bayer[y & 3][x & 3] + 0.5f) lv++;
-			put(x, y, tint(ramp[lv]), 246);
-		}
-	for (int i = 0; i < 22; i++) {   /* embers: fixed positions from a fixed seed, so every render is identical */
-		int x, y, sz;
-
-		seed = seed * 1664525u + 1013904223u; x = (seed >> 8) % PANEL_W;
-		seed = seed * 1664525u + 1013904223u; y = (seed >> 8) % LOGICAL;
-		seed = seed * 1664525u + 1013904223u; sz = 1 + ((seed >> 8) % 5 == 0);
-		if (x < PANEL_W - 4) rect_a(x, y, sz, sz, i & 1 ? K_REDL : K_RED, sz > 1 ? 110 : 80);
-	}
-}
-
-static void paint(int selected, const char *title)
-{
-	static const Hint hints[] = { { "A", "Select" }, { "B", "Resume" } };
-
-	memset(canvas, 0, sizeof(canvas));
-	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);          /* dim the paused game */
-	rect_a(PANEL_W, 0, 3, LOGICAL, K_BLACK, 120);          /* panel's drop shadow onto the game */
-	backdrop();                                            /* panel: GallaUI's dithered gradient + embers */
-	rect(PANEL_W - 2, 0, 1, LOGICAL, K_REDM);              /* accent edge, as the header rule */
-	rect(PANEL_W - 1, 0, 1, LOGICAL, K_BLACK);
-	draw_header(title);
-	for (int i = 0; i < NITEMS; i++) draw_row(i, ITEMS[i].label, i == selected);
-	draw_footer(hints, 2);
-}
-
-/* ---- PNG output (RGBA8, zlib) ---- */
-static void be32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
-
-static int png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t len)
-{
-	uint8_t hdr[8], crc[4];
-	uLong c;
-
-	be32(hdr, len); memcpy(hdr + 4, type, 4);
-	c = crc32(0, (const Bytef *)type, 4);
-	if (len) c = crc32(c, data, len);
-	be32(crc, (uint32_t)c);
-	return fwrite(hdr, 1, 8, f) == 8 && (!len || fwrite(data, 1, len, f) == len) && fwrite(crc, 1, 4, f) == 4;
-}
-
-static int write_png(const char *path, const uint8_t *rgba, int w, int h)
-{
-	static const uint8_t sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
-	size_t stride = (size_t)w * 4, raw_len = (size_t)h * (stride + 1);
-	uLongf zlen = compressBound(raw_len);
-	uint8_t *raw = malloc(raw_len), *z = malloc(zlen), ihdr[13] = { 0 };
-	FILE *f = NULL;
-	int ok = 0;
-
-	if (!raw || !z) goto out;
-	for (int y = 0; y < h; y++) { raw[y * (stride + 1)] = 0; memcpy(raw + y * (stride + 1) + 1, rgba + y * stride, stride); }
-	if (compress2(z, &zlen, raw, raw_len, 6) != Z_OK) goto out;
-	be32(ihdr, w); be32(ihdr + 4, h); ihdr[8] = 8; ihdr[9] = 6;
-	if (!(f = fopen(path, "wb"))) goto out;
-	ok = fwrite(sig, 1, 8, f) == 8 && png_chunk(f, "IHDR", ihdr, 13) && png_chunk(f, "IDAT", z, (uint32_t)zlen) &&
-	     png_chunk(f, "IEND", NULL, 0);
-	if (fclose(f)) ok = 0;
-out:
-	free(raw); free(z);
-	return ok;
-}
-
-static int write_screen(const char *dir, const char *name, int selected, const char *title)
-{
-	static uint8_t big[LOGICAL * SCALE * LOGICAL * SCALE * 4];
-	char path[300];
-
-	paint(selected, title);
-	for (int y = 0; y < LOGICAL * SCALE; y++)
-		for (int x = 0; x < LOGICAL * SCALE; x++)
-			memcpy(big + (y * LOGICAL * SCALE + x) * 4, canvas + ((y / SCALE) * LOGICAL + x / SCALE) * 4, 4);
-	snprintf(path, sizeof(path), "%s/%s.png", dir, name);
-	return write_png(path, big, LOGICAL * SCALE, LOGICAL * SCALE);
-}
-
-/* Draws every screen into dir and writes gamemenu.cfg last, so its presence means the set is complete. */
-static int render_overlay(const char *dir, const char *title)
-{
-	static const uint8_t blank[16 * 16 * 4];
-	char path[300], tmp[320];
+	char dir[] = "/tmp/gamemenu-test-XXXXXX", p[300], line[128];
 	FILE *f;
+	int n = 0;
 
-	palette();
-	mkdir(dir, 0755);
-	snprintf(path, sizeof(path), "%s/gamemenu.cfg", dir);
-	unlink(path);
-	snprintf(tmp, sizeof(tmp), "%s/hidden.png", dir);
-	if (!write_png(tmp, blank, 16, 16)) return -1;
-	for (int i = 0; i < NITEMS; i++)
-		if (!write_screen(dir, ITEMS[i].file, i, title)) return -1;
+	CHECK(mkdtemp(dir));
 
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	if (!(f = fopen(tmp, "w"))) return -1;
-	fprintf(f, "overlays = %d\n\n", OVERLAYS);
-	for (int i = 0; i < OVERLAYS; i++) {
-		/* Hidden first, then the menu choices in selection order. */
-		char n[32];
-		if (i == 0) snprintf(n, sizeof(n), "hidden");
-		else snprintf(n, sizeof(n), "%s", ITEMS[i - 1].file);
-		fprintf(f, "overlay%d_overlay = \"%s.png\"\noverlay%d_name = \"%s\"\noverlay%d_full_screen = true\noverlay%d_descs = 0\n\n",
-			i, n, i, n, i, i);
-	}
-	if (fclose(f)) return -1;
-	return rename(tmp, path);
-}
-
-/* ---- I/O with RetroArch (replaced in the off-device test) ---- */
-#ifndef GAMEMENU_TEST
-static int ra_pid(void)
-{
-	DIR *d = opendir("/proc");
-	struct dirent *e;
-	int pid = 0;
-
-	if (!d) return 0;
-	while ((e = readdir(d))) {
-		char path[300], comm[32] = "";
-		FILE *f;
-		if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-		snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
-		if ((f = fopen(path, "r"))) {
-			if (!fgets(comm, sizeof(comm), f)) comm[0] = 0;
-			fclose(f);
+	/* animated set */
+	CHECK(render_overlay_as(dir, "Super Mario Land (World)", 1) == 0);
+	CHECK(count_files(dir, ".png") == OVERLAYS_ANIM);
+	snprintf(p, sizeof(p), "%s/gamemenu.cfg", dir);
+	f = fopen(p, "r"); CHECK(f);
+	CHECK(fgets(line, sizeof(line), f) && atoi(line + strlen("overlays = ")) == OVERLAYS_ANIM);
+	rewind(f);
+	while (fgets(line, sizeof(line), f)) {
+		char name[64];
+		if (sscanf(line, "overlay%*d_overlay = \"%63[^\"]\"", name) == 1) {
+			char png[400];
+			snprintf(png, sizeof(png), "%s/%s", dir, name);
+			CHECK(png_ok(png, name[0] == 'h' ? 16 : LOGICAL * SCALE, name[0] == 'h' ? 16 : LOGICAL * SCALE));
+			n++;
 		}
-		if (!strncmp(comm, "retroarch", 9)) { pid = atoi(e->d_name); break; }
 	}
-	closedir(d);
-	return pid;
-}
-
-/* Video (and with it the overlay) is up once the log shows the renderer: galla-session uses the same marker. */
-static int ra_ready(int pid)
-{
-	static int ready_pid;
-	char line[512];
-	FILE *f;
-	int ok = 0;
-
-	if (ready_pid == pid) return 1;
-	if (!(f = fopen(RA_LOG, "r"))) return 0;
-	while (!ok && fgets(line, sizeof(line), f)) ok = strstr(line, "Renderer:") != NULL;
 	fclose(f);
-	if (ok) ready_pid = pid;
-	return ok;
+	CHECK(n == OVERLAYS_ANIM);
+
+	/* cache: same title/theme/anim does nothing (a deleted frame stays deleted), a new title redraws */
+	snprintf(p, sizeof(p), "%s/resume_in0.png", dir);
+	CHECK(remove(p) == 0);
+	CHECK(render_overlay_as(dir, "Super Mario Land (World)", 1) == 0);
+	CHECK(access(p, F_OK) != 0);
+	CHECK(render_overlay_as(dir, "Tetris", 1) == 0);
+	CHECK(access(p, F_OK) == 0);
+
+	/* static set: just the plain screens, and the daemon's test (count >= OVERLAYS_ANIM) says "no animation" */
+	CHECK(render_overlay_as(dir, "Tetris", 0) == 0);
+	snprintf(p, sizeof(p), "%s/gamemenu.cfg", dir);
+	f = fopen(p, "r"); CHECK(f);
+	CHECK(fscanf(f, "overlays = %d", &n) == 1 && n == OVERLAYS_STATIC && n < OVERLAYS_ANIM);
+	fclose(f);
+
+	nftw(dir, rm_cb, 8, FTW_DEPTH | FTW_PHYS);
 }
 
-/* The panel exists only if galla-session managed to render it for this game; without it, opening the menu would just
- * freeze the game behind nothing. */
-static int overlay_ready(void) { return access(OVERLAY_DIR "/gamemenu.cfg", R_OK) == 0; }
+static void press(int code) { on_key(code, 1); on_key(code, 0); }
 
-/* RetroArch reads this FIFO once per main-loop iteration and merges everything that arrived since the last read into one
- * command, so a second command written before the first was read is lost. A fixed delay is not safe: a slow core (Saturn,
- * PS1, Dreamcast) or a core that is busy resetting takes longer than any delay we could pick, and the dropped
- * OVERLAY_NEXTs left the panel stuck half way off the screen and out of step with g.shown. Instead, wait until the pipe
- * is empty, i.e. RetroArch has really read the command, and only then return. */
-static int fifo_wait_empty(int fd, int timeout_ms, int grace_us)
+static void test_logic(int anim)
 {
-	int waited = 0, empty = 0;
+	anim_on = anim;
+	memset(&g, 0, sizeof(g));
+	nsent = 0;
 
-	if (grace_us > 0) { usleep(grace_us); waited += grace_us; }
-	while (waited < timeout_ms * 1000 && empty < 3) {
-		int pending = -1;
-		if (ioctl(fd, FIONREAD, &pending) < 0) {
-			/* Linux pipe FIONREAD should be available. If not, avoid issuing
-			 * back-to-back commands and give the reader time to catch up. */
-			usleep(50000);
-			return 0;
-		}
-		if (pending == 0) empty++; else empty = 0;
-		usleep(5000);
-		waited += 5000;
-	}
-	return empty >= 3;
+	press(BTN_MODE);   /* tap Menu: pause and open */
+	if (anim) expect("open", 5, "PAUSE_TOGGLE", goto_s(ov_slide(0, 0)), goto_s(ov_slide(0, 1)), goto_s(ov_slide(0, 2)), goto_s(ov_sel(0)));
+	else expect("open", 2, "PAUSE_TOGGLE", goto_s(ov_sel(0)));
+	CHECK(g.open && g.sel == 0 && g.paused);
+
+	on_key(BTN_DPAD_DOWN, 1); on_key(BTN_DPAD_DOWN, 0);
+	if (anim) expect("down", 2, goto_s(ov_move(0, 1)), goto_s(ov_sel(1)));
+	else expect("down", 1, goto_s(ov_sel(1)));
+	CHECK(g.sel == 1);
+
+	on_key(BTN_DPAD_UP, 1); on_key(BTN_DPAD_UP, 0);
+	if (anim) expect("up", 2, goto_s(ov_move(0, 0)), goto_s(ov_sel(0)));
+	else expect("up", 1, goto_s(ov_sel(0)));
+	CHECK(g.sel == 0);
+
+	on_key(BTN_DPAD_UP, 1); on_key(BTN_DPAD_UP, 0);   /* already at the top: nothing */
+	expect("top", 0);
+
+	on_key(BTN_DPAD_DOWN, 1); on_key(BTN_DPAD_DOWN, 0);
+	nsent = 0;
+	press(BTN_SOUTH);   /* B resumes from the second row: slide out with that row highlighted, hide, unpause */
+	if (anim) expect("close", 5, goto_s(ov_slide(1, 2)), goto_s(ov_slide(1, 1)), goto_s(ov_slide(1, 0)), goto_s(0), "PAUSE_TOGGLE");
+	else expect("close", 2, goto_s(0), "PAUSE_TOGGLE");
+	CHECK(!g.open && !g.paused && g.shown == 0);
+
+	/* Quit sends QUIT with no animation */
+	press(BTN_MODE); nsent = 0;
+	for (int i = 0; i < 3; i++) { on_key(BTN_DPAD_DOWN, 1); on_key(BTN_DPAD_DOWN, 0); }
+	CHECK(g.sel == IT_QUIT);
+	nsent = 0;
+	press(BTN_START);
+	expect("quit", 1, "QUIT");
 }
 
-static int ra_send(const char *cmd)
+int main(void)
 {
-	int fd = open(FIFO, O_WRONLY | O_NONBLOCK);
-	ssize_t n;
-
-	if (fd < 0) return -1;
-	/* Never append to an unread command: RetroArch can coalesce stdin input,
-	 * which loses overlay steps and leaves the menu out of sync. */
-	if (!fifo_wait_empty(fd, CMD_DRAIN_MS, 0)) { close(fd); return -1; }
-	n = write(fd, cmd, strlen(cmd));
-	if (n != (ssize_t)strlen(cmd)) { close(fd); return -1; }
-	/* Wait for this exact command to leave the pipe before allowing another. */
-	int drained = fifo_wait_empty(fd, CMD_DRAIN_MS, CMD_MIN_US);
-	close(fd);
-	return drained ? 0 : -1;
-}
-#else
-/* the test supplies these after including this file */
-static int ra_pid(void);
-static int ra_ready(int pid);
-static int ra_send(const char *cmd);
-static int overlay_ready(void);
-#endif
-
-/* ---- state ---- */
-
-/* A new RetroArch process starts unpaused with the overlay on screen 0, whatever we thought before. */
-static int game_sync(void)
-{
-	int pid = ra_pid();
-
-	if (pid != g.pid) {
-		g.pid = pid;
-		g.open = g.sel = g.shown = g.paused = 0;
-	}
-	return pid && ra_ready(pid);
-}
-
-/* Show overlay screen `screen`. galla-retroarch carries a patch adding OVERLAY_GOTO <index>, which jumps straight there
- * in one frame, in either direction. (Stock OVERLAY_NEXT only steps forward, so going Up used to run round the whole
- * ring and flash every other screen, including the hidden one, on the way.) g.shown tracks RetroArch's position. */
-static int overlay_to(int screen)
-{
-	char cmd[32];
-
-	if (screen == g.shown) return 0;
-	snprintf(cmd, sizeof(cmd), "OVERLAY_GOTO %d\n", screen);
-	if (ra_send(cmd)) return -1;
-	g.shown = screen;
+	(void)render_overlay;
+	test_render();
+	test_logic(1);
+	test_logic(0);
+	CHECK(ov_move(NITEMS - 2, 0) + 1 == OVERLAYS_ANIM);   /* the layout helpers end exactly at the screen count */
+	if (fails) { fprintf(stderr, "gamemenu test: %d FAILED\n", fails); return 1; }
+	puts("gamemenu test: PASS");
 	return 0;
 }
-
-static int set_paused(int want)
-{
-	if (g.paused == want) return 0;
-	if (ra_send("PAUSE_TOGGLE\n")) return -1;
-	g.paused = want;
-	return 0;
-}
-
-static int overlay_for_selection(int selected)
-{
-	return selected + 1;
-}
-
-static void menu_open(void)
-{
-	if (!overlay_ready() || set_paused(1)) return;
-	g.sel = IT_RESUME;
-	g.open = 1;
-	g.armed = 0;
-	/* A direction held during gameplay must not start scrolling just because the menu
-	 * appeared while its kernel key-repeat events were still arriving. Require release
-	 * and a fresh press before that direction can navigate the new menu. */
-	for (int i = 0; i < 2; i++) g.dpad_blocked[i] = g.dpad_held[i];
-	if (overlay_to(overlay_for_selection(g.sel))) {
-		/* Do not leave the game paused behind a menu that never appeared. */
-		g.open = 0;
-		g.armed = 0;
-		set_paused(0);
-	}
-}
-
-static void menu_close(void)
-{
-	/* Step on round to the hidden screen, then unpause. */
-	if (overlay_to(0)) return;
-	set_paused(0);
-	g.open = 0;
-	g.armed = 0;
-}
-
-static void menu_move(int dir)
-{
-	int sel = g.sel + dir;
-
-	if (sel < 0 || sel >= NITEMS) return;   /* no wrap at the ends */
-	if (overlay_to(overlay_for_selection(sel)) == 0) g.sel = sel;
-}
-
-static void menu_pick(void)
-{
-	switch (g.sel) {
-	case IT_RESTART:
-		/* RESET can briefly tear down/reinitialize the core.  Sending PAUSE_TOGGLE
-		 * immediately can land while RetroArch is processing the reset and be lost,
-		 * leaving the newly-reset game paused.  Let the reset complete, then close
-		 * the overlay and explicitly restore the unpaused state. */
-		if (ra_send("RESET\n")) break;
-		usleep(250000);
-		menu_close();
-		break;
-	case IT_SHADER:
-		/* Toggle the game's shader to the next one. The menu stays up so the change is visible behind it.
-		 * galla-session gathers the built-in and SD card shaders into one folder and RetroArch cycles its presets. */
-		ra_send("SHADER_NEXT\n");
-		break;
-	case IT_QUIT:
-		g.open = 0;
-		g.armed = 0;
-		ra_send("QUIT\n");
-		break;
-	default:
-		menu_close();
-	}
-}
-
-/* A key event from the pad. value: 1 press, 0 release, 2 auto-repeat.
- *
- * The pad is not grabbed, so RetroArch sees every button too. Picking on the press would unpause the game while the
- * button is still down, and the game would take that A/B/Start as its own input (Mario jumps when you hit Resume).
- * So A, Start and B only arm on press and act on release; the D-pad acts at once, since the game is paused. */
-static int is_dpad_code(int code)
-{
-	return code == BTN_DPAD_UP || code == BTN_DPAD_DOWN ||
-	       code == BTN_DPAD_LEFT || code == BTN_DPAD_RIGHT;
-}
-
-static void on_key(int code, int value)
-{
-	if (!game_sync()) {
-		if (!g.pid) g.menu_down = g.chord = g.armed = 0;
-		return;
-	}
-
-	/* D-pad events are navigation only. Handle every direction here, including
-	 * releases, so they can never fall through to the armed-button action below
-	 * (which is reserved for A/Start/B) and accidentally dismiss the menu. */
-	if (is_dpad_code(code)) {
-		int axis = (code == BTN_DPAD_UP || code == BTN_DPAD_DOWN) ?
-		           (code == BTN_DPAD_UP ? 0 : 1) : -1;
-		if (axis >= 0) {
-			if (value == 0) {
-				g.dpad_held[axis] = 0;
-				g.dpad_blocked[axis] = 0;
-			} else {
-				if (value == 1) g.dpad_held[axis] = 1;
-				if (g.open && !g.menu_down && !g.dpad_blocked[axis]) {
-					if (code == BTN_DPAD_UP) menu_move(-1);
-					else menu_move(1);
-				}
-			}
-		}
-		return;
-	}
-
-	if (value == 2) return;                 /* no non-D-pad button repeats */
-
-	if (code == BTN_MODE) {
-		if (value) { g.menu_down = 1; g.chord = 0; }
-		else if (g.menu_down) {
-			g.menu_down = 0;
-			if (!g.chord) { if (g.open) menu_close(); else menu_open(); }
-		}
-		return;
-	}
-
-	if (!value) {
-		if (g.open && g.armed == code) {
-			g.armed = 0;
-			if (code == BTN_SOUTH) menu_close();
-			else menu_pick();
-		}
-		return;
-	}
-
-	if (g.menu_down) {                       /* RetroArch hotkey: Menu + button */
-		g.chord = 1;
-		if (code == BTN_EAST) {              /* Menu+A is RetroArch's own pause toggle: keep our idea of it right */
-			g.paused = !g.paused;
-			if (g.open) set_paused(1);       /* the menu is up, so the game stays paused behind it */
-		}
-		return;
-	}
-
-	if (!g.open) return;
-	switch (code) {
-	case BTN_DPAD_UP:   menu_move(-1); break;
-	case BTN_DPAD_DOWN: menu_move(1); break;
-	case BTN_EAST:
-	case BTN_START:
-	case BTN_SOUTH:     g.armed = code; break;
-	}
-}
-
-#ifndef GAMEMENU_TEST
-/* ---- pad discovery ---- */
-
-static int is_pad(int fd)
-{
-	unsigned char keys[KEY_MAX / 8 + 1] = { 0 };
-
-	if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0) return 0;
-#define HAS(k) (keys[(k) / 8] & (1 << ((k) % 8)))
-	return HAS(BTN_MODE) && HAS(BTN_EAST) && HAS(BTN_SOUTH) && HAS(BTN_DPAD_UP) && HAS(BTN_DPAD_DOWN);
-#undef HAS
-}
-
-static char pad_path[MAXPADS][32];
-
-static int known_pad(int count, const char *path)
-{
-	for (int i = 0; i < count; i++)
-		if (!strcmp(pad_path[i], path)) return 1;
-	return 0;
-}
-
-static int scan_pads(struct pollfd *p, int count)
-{
-	for (int n = 0; n < 32 && count < MAXPADS; n++) {
-		char path[32], name[64] = "";
-		int fd;
-
-		snprintf(path, sizeof(path), "/dev/input/event%d", n);
-		if (known_pad(count, path)) continue;
-		if ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) continue;
-		if (!is_pad(fd)) { close(fd); continue; }
-		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
-		fprintf(stderr, "pad on %s (%s)\n", path, name);
-		snprintf(pad_path[count], sizeof(pad_path[count]), "%s", path);
-		p[count].fd = fd;
-		p[count].events = POLLIN;
-		count++;
-	}
-	return count;
-}
-
-static long now_s(void)
-{
-	struct timespec t;
-
-	clock_gettime(CLOCK_MONOTONIC, &t);
-	return t.tv_sec;
-}
-
-int main(int argc, char **argv)
-{
-	struct pollfd p[MAXPADS];
-	int count = 0;
-	long last_scan = 0;
-
-	if (argc >= 3 && !strcmp(argv[1], "--render")) {
-		if (render_overlay(argv[2], argc > 3 ? argv[3] : NULL)) { perror("render"); return 1; }
-		return 0;
-	}
-
-	signal(SIGPIPE, SIG_IGN);
-	setvbuf(stderr, NULL, _IOLBF, 0);
-
-	for (;;) {
-		/* Look for pads while none is open, and every few seconds after that: a USB pad that was already plugged
-		 * in must not keep the built-in pad (which only appears once its UART delivers a valid frame) from being
-		 * picked up later. */
-		if (count == 0 || (count < MAXPADS && now_s() - last_scan >= 3)) {
-			int before = count;
-
-			count = scan_pads(p, count);
-			last_scan = now_s();
-			if (!count) { sleep(1); continue; }
-			if (!before) g.menu_down = g.chord = g.armed = 0;
-		}
-
-		if (poll(p, count, 500) < 0) continue;
-		game_sync();   /* also notices a game ending while the menu is up */
-
-		for (int i = 0; i < count; i++) {
-			struct input_event ev[16];
-			ssize_t n;
-
-			if (p[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-				close(p[i].fd);
-				count--;
-				p[i] = p[count];
-				memcpy(pad_path[i], pad_path[count], sizeof(pad_path[i]));
-				pad_path[count][0] = 0;
-				i--;
-				continue;
-			}
-			if (!(p[i].revents & POLLIN)) continue;
-			n = read(p[i].fd, ev, sizeof(ev));
-			if (n < 0) continue;
-			for (int k = 0; k < (int)(n / sizeof(ev[0])); k++)
-				if (ev[k].type == EV_KEY) on_key(ev[k].code, ev[k].value);
-		}
-	}
-}
-#endif
