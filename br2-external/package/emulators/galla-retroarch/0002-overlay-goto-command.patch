@@ -1,0 +1,67 @@
+Add an OVERLAY_GOTO <index> stdin command
+
+OVERLAY_NEXT can only step one overlay screen forward per frame, so a menu that
+needs to go back had to show every screen in between. OVERLAY_GOTO jumps
+straight to the given screen.
+
+--- a/command.c
++++ b/command.c
+@@ -53,6 +53,10 @@
+ #if defined(HAVE_CG) || defined(HAVE_GLSL) || defined(HAVE_SLANG) || defined(HAVE_HLSL)
+ #include "gfx/video_shader_parse.h"
+ #endif
++#ifdef HAVE_OVERLAY
++#include "input/input_driver.h"
++#include "input/input_overlay.h"
++#endif
+ #include "autosave.h"
+ #include "command.h"
+ #include "core_info.h"
+@@ -685,6 +689,25 @@
+ }
+ 
+ 
++#ifdef HAVE_OVERLAY
++/* GallaOS: jump straight to overlay screen <index>. OVERLAY_NEXT only steps forward one screen per frame, so going
++ * "back" in a menu overlay had to flash through every other screen on the way round. */
++bool command_overlay_goto(command_t *cmd, const char *arg)
++{
++   input_driver_state_t *input_st = input_state_get_ptr();
++   input_overlay_t *ol            = input_st->overlay_ptr;
++   char *end                      = NULL;
++   unsigned long index            = strtoul(arg, &end, 10);
++   bool check_rotation            = false;
++
++   if (!ol || end == arg || index >= ol->size)
++      return false;
++
++   ol->next_index = (unsigned)index;
++   return command_event(CMD_EVENT_OVERLAY_NEXT, &check_rotation);
++}
++#endif
++
+ bool command_load_state_slot(command_t *cmd, const char *arg)
+ {
+    char state_path[16384];
+--- a/command.h
++++ b/command.h
+@@ -417,6 +417,9 @@
+ bool command_get_status(command_t *cmd, const char* arg);
+ bool command_get_config_param(command_t *cmd, const char* arg);
+ bool command_show_osd_msg(command_t *cmd, const char* arg);
++#ifdef HAVE_OVERLAY
++bool command_overlay_goto(command_t *cmd, const char* arg);
++#endif
+ bool command_load_state_slot(command_t *cmd, const char* arg);
+ bool command_play_replay_slot(command_t *cmd, const char* arg);
+ #ifdef HAVE_CHEEVOS
+@@ -434,6 +437,9 @@
+    { "GET_STATUS",       command_get_status,       "No argument" },
+    { "GET_CONFIG_PARAM", command_get_config_param, "<param name>" },
+    { "SHOW_MSG",         command_show_osd_msg,     "No argument" },
++#ifdef HAVE_OVERLAY
++   { "OVERLAY_GOTO",     command_overlay_goto,     "<overlay index>" },
++#endif
+ #if defined(HAVE_CHEEVOS)
+    /* These functions use achievement addresses and only work if a game with achievements is
+     * loaded. READ_CORE_MEMORY and WRITE_CORE_MEMORY are preferred and use system addresses. */
