@@ -1522,24 +1522,31 @@ static void logo_toggle(void)
 
 static void sort_step(int dir);
 
-/* Game shader: "none" or "lcd-grid" in ROMS:/galla/shader (galla-session loads the matching RetroArch preset) */
+/* Game shader: "none", "lcd-grid" or "dmg" in ROMS:/galla/shader (galla-session loads the matching RetroArch preset) */
 #define SHADER_FILE GALLA_DIR "/shader"
-static int shader_lcd = -1;                           /* -1 = not loaded yet */
+enum { SHADER_NONE, SHADER_LCD, SHADER_DMG, NSHADER };
+static const char *const SHADER_ID[NSHADER] = { "none", "lcd-grid", "dmg" };
+static const char *const SHADER_NAME[NSHADER] = { "Off", "LCD grid", "DMG (Game Boy)" };
+static int shader_cur = -1;                           /* -1 = not loaded yet */
 
-static int shader_on(void)
+static int shader_get(void)
 {
-	if (shader_lcd < 0) {
+	if (shader_cur < 0) {
 		char v[32];
-		shader_lcd = !read_file(SHADER_FILE, v, sizeof(v)) && !strncmp(v, "lcd-grid", 8);
+		int i;
+		shader_cur = SHADER_NONE;
+		if (!read_file(SHADER_FILE, v, sizeof(v)))
+			for (i = 1; i < NSHADER; i++)
+				if (!strncmp(v, SHADER_ID[i], strlen(SHADER_ID[i]))) shader_cur = i;
 	}
-	return shader_lcd;
+	return shader_cur;
 }
 
-static void shader_toggle(void)
+static void shader_step(int dir)
 {
 	FILE *f;
-	shader_lcd = !shader_on();
-	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", shader_lcd ? "lcd-grid" : "none"); fclose(f); }
+	shader_cur = (shader_get() + (dir < 0 ? NSHADER - 1 : 1)) % NSHADER;
+	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", SHADER_ID[shader_cur]); fclose(f); }
 }
 
 /* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort, 5 shader */
@@ -1549,7 +1556,7 @@ static void custom_step(int which, int dir)
 	else if (which == 2) density_toggle();
 	else if (which == 3) logo_toggle();
 	else if (which == 4) sort_step(dir);
-	else if (which == 5) shader_toggle();
+	else if (which == 5) shader_step(dir);
 	else theme_step(dir);
 }
 
@@ -2577,7 +2584,7 @@ static void build(void)
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
 			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
-			add_item("Shader", shader_on() ? "LCD grid" : "Off", 5);
+			add_item("Shader", SHADER_NAME[shader_get()], 5);
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
 		} else if (ctx == 2) {                       /* Connectivity */
 			int on = strcmp(wst, "off") && strcmp(wst, "nodev"), conn = !strcmp(wst, "connected");
