@@ -221,6 +221,8 @@ static unsigned decode(const unsigned char *fr)
 	unsigned st = 0;
 	for (int i = 0; i < mask_len; i++) mask |= (unsigned long)fr[mask_off + i] << (8 * i);
 	if (invert) mask = ~mask;
+	/* only the bytes the frame really carries count: inverting must not turn the bits above them into held buttons */
+	mask &= (mask_len >= 8) ? ~0UL : ((1UL << (8 * mask_len)) - 1);
 	for (int b = 0; b < MAXBITS; b++)
 		if (bit_key[b] >= 0 && ((mask >> b) & 1)) st |= 1u << bit_key[b];
 	return st;
