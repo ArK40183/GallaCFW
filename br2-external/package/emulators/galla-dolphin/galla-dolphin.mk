@@ -7,6 +7,8 @@
 #  - Qt frontend, run in batch mode (-b -e <game>) inside the cage compositor: there is no KMS/GBM window system in
 #    Dolphin itself, and Mesa/Panfrost here has GLES only, so the OpenGL backend must run as GLES (GFX.ini PreferGLES,
 #    seeded by galla-triforce). Vulkan is off: Panfrost on the Mali-G52 has no Vulkan driver.
+#  - Buildroot's cmake-package defaults to -DBUILD_SHARED_LIBS=ON, but Dolphin's internal libraries (core, discio,
+#    videocommon, ...) have circular dependencies that CMake only allows between static libraries, so force them static.
 #  - The ARM64 JIT is selected from the target architecture.
 #  - pugixml comes from Buildroot: Dolphin's bundled copy fails to configure ("non-existent target pugixml-static")
 #    with the pugixml revision its submodule pins, and the system copy is picked up automatically via pkg-config.
@@ -23,6 +25,7 @@ GALLA_DOLPHIN_DEPENDENCIES = host-pkgconf host-squashfs libgles libegl qt6base q
 	wayland cage alsa-lib libevdev udev zlib pugixml
 
 GALLA_DOLPHIN_CONF_OPTS = \
+	-DBUILD_SHARED_LIBS=OFF \
 	-DENABLE_QT=ON \
 	-DENABLE_NOGUI=OFF \
 	-DENABLE_X11=OFF \
