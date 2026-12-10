@@ -174,10 +174,10 @@ GMEOF
 		# Show FPS from Settings > General (ROMS:/galla/showfps = 1): RetroArch's on-screen frame counter.
 		showfps=""; [ -f /mnt/ROMS/galla/showfps ] && read -r showfps < /mnt/ROMS/galla/showfps
 		[ "$showfps" = 1 ] && echo 'fps_show = "true"' >>"$cfg"
-		# Shader from Settings > Customisation (ROMS:/galla/shader = lcd-grid | none). The preset is always loaded (none is a
-		# plain pass-through) so the in-game menu's Shader item can cycle between the two with RetroArch's SHADER_NEXT.
+		# Shader from Settings > Customisation (ROMS:/galla/shader = lcd-grid | dmg | none). The preset is always loaded (none is a
+		# plain pass-through) so the in-game menu's Shader item can cycle through them with RetroArch's SHADER_NEXT.
 		shader=none; [ -f /mnt/ROMS/galla/shader ] && read -r shader < /mnt/ROMS/galla/shader
-		[ "$shader" = lcd-grid ] || shader=none
+		case "$shader" in lcd-grid|dmg) ;; *) shader=none ;; esac
 		cat >>"$cfg" <<SHEOF
 video_shader_enable = "true"
 video_shader_dir = "/usr/share/galla/shaders"
