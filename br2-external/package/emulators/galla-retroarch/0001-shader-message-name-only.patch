@@ -1,0 +1,26 @@
+Show only the shader name in the on-screen "Shader:" message
+
+The message after SHADER_NEXT / loading a preset read Shader: "dmg.glslp".
+Drop the quotes and the preset extension so it reads Shader: dmg.
+
+--- a/gfx/video_shader_parse.c
++++ b/gfx/video_shader_parse.c
+@@ -2996,12 +2996,14 @@
+             msg[++_len]            = ' ';
+             if (preset_file)
+             {
+-               msg[++_len]         = '"';
++               /* GallaOS: show just the shader's name ("dmg"), not the quoted preset file ("dmg.glslp") */
++               char *name_start, *dot;
+                msg[++_len]         = '\0';
+-               _len               += strlcpy(msg + _len,
++               name_start          = msg + _len;
++               _len               += strlcpy(name_start,
+                      preset_file,    sizeof(msg) - _len);
+-               msg[  _len]         = '"';
+-               msg[++_len]         = '\0';
++               if ((dot = strrchr(name_start, '.')))
++                  *dot             = '\0';
+             }
+             else
+             {
