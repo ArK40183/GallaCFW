@@ -10,7 +10,8 @@ UBOOT_IMG="${UBOOT_IMG:-}"
 # So a U-Boot image is required unless you explicitly opt out.
 ALLOW_NO_UBOOT="${ALLOW_NO_UBOOT:-0}"
 UBOOT_MB="${UBOOT_MB:-16}"
-BOOT_MB="${BOOT_MB:-256}"
+# Size of the GALLA boot partition. Empty = work it out from what goes on it (see below).
+BOOT_MB="${BOOT_MB:-}"
 # Microsoft basic data, so Windows gives the GALLA partition a drive letter
 # (Windows hides EFI System Partitions). Override with the ESP GUID if needed:
 # BOOT_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -22,6 +23,21 @@ KERNEL="$IMAGES/Image"
 DTBFILE="$(find "$IMAGES" -name "$DTB" | head -n1)"
 [ -f "$KERNEL" ]  || { echo "missing $KERNEL" >&2; exit 1; }
 [ -f "$DTBFILE" ] || { echo "missing $DTB under $IMAGES" >&2; exit 1; }
+
+# Libretro cores that offload-cores.sh moved out of the initramfs go on the boot partition as /cores
+# (the Image only carries the few cores in builtin-cores.txt, so it stays small).
+CORES_DIR="$IMAGES/cores"
+HAVE_CORES=0
+ls "$CORES_DIR"/*_libretro.so >/dev/null 2>&1 && HAVE_CORES=1
+payload_kb=$(( ($(stat -c %s "$KERNEL") + $(stat -c %s "$DTBFILE")) / 1024 ))
+[ "$HAVE_CORES" = 1 ] && payload_kb=$(( payload_kb + $(du -sk "$CORES_DIR" | cut -f1) ))
+# An on-device update writes the new Image and cores next to the old ones before swapping them,
+# so the partition has to hold the payload twice, plus some room to spare. At least 256 MiB.
+if [ -z "$BOOT_MB" ]; then
+	BOOT_MB=$(( (2 * payload_kb) / 1024 + 64 ))
+	[ "$BOOT_MB" -ge 256 ] || BOOT_MB=256
+fi
+echo "Image: $(( $(stat -c %s "$KERNEL") / 1024 )) KiB, cores on boot partition: $([ "$HAVE_CORES" = 1 ] && du -sk "$CORES_DIR" | cut -f1 || echo 0) KiB, boot partition: ${BOOT_MB} MiB"
 
 # Boot chain (RG Rotate, custom SPL flashed once to the eMMC):
 #   SPL -> U-Boot from the GPT partition named "uboot" on the SD card
@@ -70,6 +86,10 @@ CONF
 mmd   -i "$tmp/boot.img" ::/extlinux
 mcopy -i "$tmp/boot.img" "$KERNEL"             ::/Image
 mcopy -i "$tmp/boot.img" "$DTBFILE"            "::/$DTB"
+if [ "$HAVE_CORES" = 1 ]; then
+	mmd   -i "$tmp/boot.img" ::/cores
+	mcopy -i "$tmp/boot.img" "$CORES_DIR"/*_libretro.so ::/cores/
+fi
 mcopy -i "$tmp/boot.img" "$tmp/extlinux.conf"  ::/extlinux/extlinux.conf
 
 truncate -s "$((TOTAL * MiB))" "$OUT"
