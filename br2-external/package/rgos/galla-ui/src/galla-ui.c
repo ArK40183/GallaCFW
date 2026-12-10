@@ -263,16 +263,24 @@ static int bios_blocked(const char *dir)
 	return 1;
 }
 
+/* path/title/stem are sized to fit (they used to be 4096+160+160 bytes inline per ROM, ~4.4 KB each) */
 typedef struct {
-	char path[PATH_MAX];
-	char title[160];
-	char stem[160];
+	char *path;
+	char *title;
+	char *stem;
 	char core[64];            /* core override (empty = the system's own core) */
 	int sys;
 } Game;
 
 static Game *games;
 static int ngames, capgames;
+
+static void free_games(void)
+{
+	for (int i = 0; i < ngames; i++) { free(games[i].path); free(games[i].title); free(games[i].stem); }
+	free(games);
+	games = NULL; ngames = capgames = 0;
+}
 
 #define PL 512
 #define MAXL 64
@@ -317,11 +325,16 @@ static int has_ext(const char *name, const char *const *ext, int n)
 static int has_rom_ext(const System *y, const char *name)
 {
 	const char *dot = strrchr(name, '.');
-	char ext[sizeof(y->ext)];
+	size_t dl;
 	if (!dot) return 0;
-	snprintf(ext, sizeof(ext), "%s", y->ext);
-	for (char *t = strtok(ext, " "); t; t = strtok(NULL, " "))
-		if (!strcasecmp(dot, t)) return 1;
+	dl = strlen(dot);
+	for (const char *t = y->ext; *t; ) {               /* walk the space-separated list in place */
+		size_t l;
+		while (*t == ' ') t++;
+		l = strcspn(t, " ");
+		if (l == dl && !strncasecmp(dot, t, l)) return 1;
+		t += l;
+	}
 	return 0;
 }
 
@@ -338,7 +351,7 @@ static int cmp_games(const void *a, const void *b)
 #define OVR_FILE GALLA_DIR "/overrides"
 #define ROMS_TOP ROMS_ROOT "/roms"
 
-typedef struct { char path[PATH_MAX]; char name[160]; char sys[32]; char core[64]; } Ovr;
+typedef struct { char *path; char name[160]; char sys[32]; char core[64]; } Ovr;
 static Ovr *ovr;
 static int novr, capovr;
 
@@ -353,17 +366,25 @@ static Ovr *ovr_get(const char *path, int create)
 		if (!n) return NULL;
 		ovr = n; capovr = ncap;
 	}
-	Ovr *o = &ovr[novr++];
+	Ovr *o = &ovr[novr];
 	memset(o, 0, sizeof(*o));
-	snprintf(o->path, sizeof(o->path), "%s", path);
+	o->path = strdup(path);
+	if (!o->path) return NULL;
+	novr++;
 	return o;
+}
+
+static void ovr_free(void)
+{
+	for (int i = 0; i < novr; i++) free(ovr[i].path);
+	free(ovr); ovr = NULL; novr = capovr = 0;
 }
 
 static void ovr_load(void)
 {
 	FILE *f = fopen(OVR_FILE, "r");
 	char line[PATH_MAX + 320];
-	free(ovr); ovr = NULL; novr = capovr = 0;
+	ovr_free();
 	if (!f) return;
 	while (fgets(line, sizeof(line), f)) {
 		char *fld[4] = { line, NULL, NULL, NULL };
@@ -484,16 +505,24 @@ static void add_game(const char *path, const char *name)
 		if (!ng) return;                               /* out of memory: keep what we have */
 		games = ng; capgames = ncap;
 	}
-	Game *g = &games[ngames++];
+	Game *g = &games[ngames];
 	Ovr *o = ovr_get(path, 0);
 	const char *oc = ovr_inherit(path, 2);
-	memset(g, 0, sizeof(*g));
-	snprintf(g->path, sizeof(g->path), "%s", path);
-	snprintf(g->stem, sizeof(g->stem), "%s", name);
-	char *dot = strrchr(g->stem, '.');
+	char stem[160], title[160];
+	snprintf(stem, sizeof(stem), "%s", name);
+	char *dot = strrchr(stem, '.');
 	if (dot) *dot = 0;
-	if (o && o->name[0]) snprintf(g->title, sizeof(g->title), "%s", o->name);
-	else clean_title(g->stem, g->title, sizeof(g->title));
+	if (o && o->name[0]) snprintf(title, sizeof(title), "%s", o->name);
+	else clean_title(stem, title, sizeof(title));
+	memset(g, 0, sizeof(*g));
+	g->path = strdup(path);
+	g->stem = strdup(stem);
+	g->title = strdup(title);
+	if (!g->path || !g->stem || !g->title) {           /* out of memory: drop this one, keep what we have */
+		free(g->path); free(g->stem); free(g->title);
+		return;
+	}
+	ngames++;
 	if (oc) snprintf(g->core, sizeof(g->core), "%s", oc);
 	g->sys = resolve_sys(path);
 }
@@ -538,12 +567,16 @@ static void scan_dir(const char *dir, int depth)
 
 static void scan_roms(void)
 {
-	free(games);
-	games = NULL; ngames = capgames = 0;
+	free_games();
 	if (!nsys) load_cores();
 	ovr_load();
 	scan_dir(ROMS_TOP, 0);
-	if (ngames) qsort(games, ngames, sizeof(Game), cmp_games);
+	if (ngames) {
+		Game *tight;
+		qsort(games, ngames, sizeof(Game), cmp_games);
+		tight = realloc(games, ngames * sizeof(Game));   /* give back the doubling slack */
+		if (tight) { games = tight; capgames = ngames; }
+	}
 }
 
 static int find_game(const char *path)
@@ -1047,6 +1080,8 @@ static int fb_fd = -1, fb_stride, fb_xoff, fb_yoff;
 static Uint8 *fb_map;
 static size_t fb_len;
 static Uint32 *fb_row;                 /* one upscaled scanline, built then memcpy'd */
+static Uint32 *fb_prev;                /* last canvas pushed to the framebuffer, to skip rows that did not change */
+static int fb_dirty = 1;               /* set to force the next present to rewrite every row */
 static SDL_Renderer *pres_ren;         /* fallback only */
 static SDL_Texture *pres_tex;          /* fallback only */
 static SDL_Texture *tex_font, *tex_bg, *tex_icon[ICON_COUNT];
@@ -2877,9 +2912,13 @@ static void load_cover(const Game *g)
 		if (access(p, R_OK)) continue;
 		SDL_Surface *raw = IMG_Load(p), *src, *dst;
 		if (!raw) continue;
-		src = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
-		SDL_FreeSurface(raw);
-		if (!src) continue;
+		if (raw->format->format == SDL_PIXELFORMAT_RGBA32) {
+			src = raw;                                 /* already in the right format: no second full-size copy */
+		} else {
+			src = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
+			SDL_FreeSurface(raw);
+			if (!src) continue;
+		}
 		/* shrink to the cover slot once, here, so the screen only ever shows
 		 * hard pixels of the logical canvas */
 		float c = fminf(COVER / (float)src->w, COVER / (float)src->h);
@@ -3657,7 +3696,9 @@ static Uint32 fb_open(void)
 	if (fb_xoff < 0) fb_xoff = 0;
 	if (fb_yoff < 0) fb_yoff = 0;
 	fb_row = malloc((size_t)LW * UI_SCALE * 4);
-	if (!fb_row) goto fail;
+	fb_prev = malloc((size_t)LW * LH * 4);
+	if (!fb_row || !fb_prev) { free(fb_row); free(fb_prev); fb_row = fb_prev = NULL; goto fail; }
+	fb_dirty = 1;
 
 	var.yoffset = 0;
 	ioctl(fb_fd, FBIOPAN_DISPLAY, &var);
@@ -3669,14 +3710,19 @@ fail:
 	return 0;
 }
 
-/* nearest-neighbour integer upscale of the canvas into the framebuffer */
+/* nearest-neighbour integer upscale of the canvas into the framebuffer.
+ * The framebuffer is slow, uncached memory, so only canvas rows that differ from the previous frame
+ * are upscaled and written; the picture on screen is exactly the same. */
 static void present_fb(void)
 {
 	const int S = UI_SCALE;
 	SDL_LockSurface(canvas);
 	for (int y = 0; y < LH; y++) {
 		const Uint32 *src = (const Uint32 *)((const Uint8 *)canvas->pixels + y * canvas->pitch);
+		Uint32 *prev = fb_prev + (size_t)y * LW;
 		Uint32 *d = fb_row;
+		if (!fb_dirty && !memcmp(prev, src, (size_t)LW * 4)) continue;
+		memcpy(prev, src, (size_t)LW * 4);
 		for (int x = 0; x < LW; x++) {
 			Uint32 px = src[x];
 			for (int k = 0; k < S; k++) *d++ = px;
@@ -3688,6 +3734,7 @@ static void present_fb(void)
 		}
 	}
 	SDL_UnlockSurface(canvas);
+	fb_dirty = 0;
 }
 
 static void present(void)
@@ -3901,7 +3948,7 @@ int main(void)
 	}
 out:
 	if (asleep) screen_wake();                     /* never leave the backlight off behind us */
-	free(games); free(items); free(ovr); free(bnames);
+	free_games(); free(items); ovr_free(); free(bnames);
 	SDL_DestroyRenderer(ren);
 	if (pres_tex) SDL_DestroyTexture(pres_tex);
 	if (pres_ren) SDL_DestroyRenderer(pres_ren);
@@ -3909,7 +3956,7 @@ out:
 	if (canvas) SDL_FreeSurface(canvas);
 	if (fb_map) munmap(fb_map, fb_len);
 	if (fb_fd >= 0) close(fb_fd);
-	free(fb_row);
+	free(fb_row); free(fb_prev);
 	IMG_Quit();
 	SDL_Quit();
 	return 0;
