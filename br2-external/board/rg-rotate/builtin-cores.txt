@@ -1,0 +1,13 @@
+# Cores that stay inside the kernel's initramfs (the Image). Everything else under
+# /usr/lib/libretro is moved out at build time and shipped on the GALLA boot
+# partition as /cores/ (see offload-cores.sh), so the Image stays small no matter
+# how many cores you add.
+#
+# One file name per line. A new core is OFFLOADED by default: you do not have to
+# touch this file when you add one. Only add a core here if it must work even when
+# the SD card's GALLA partition cannot be read.
+gambatte_libretro.so
+mgba_libretro.so
+fceumm_libretro.so
+snes9x_libretro.so
+genesis_plus_gx_libretro.so

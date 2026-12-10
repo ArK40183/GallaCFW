@@ -2,8 +2,9 @@
 # Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
-#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS
-# It replaces the kernel+initramfs ("Image") and the DTB on the GALLA boot
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]
+# cores.tar (optional) holds the libretro cores that are not baked into the Image; they replace
+# the /cores folder on the GALLA partition. It replaces the kernel+initramfs ("Image") and the DTB on the GALLA boot
 # partition. The tar is validated first and the boot files are swapped in with
 # copy-then-rename, so a bad tar or a failed copy leaves the old system intact.
 # The tar is always removed (applied) or renamed to update.tar.failed (rejected),
@@ -18,6 +19,7 @@ LOG=$UPD/update.log
 DTB=ums512-rg-rotate.dtb
 MIN_BATT=25
 WD=""
+BOOT_PRE=0   # 1 = S30galla-roms already mounted the boot partition (read-only); we remount it rw and put it back
 
 log() {
 	echo "$(date '+%F %T' 2>/dev/null) $*" >> "$LOG" 2>/dev/null
@@ -41,8 +43,14 @@ find_part() {
 
 cleanup() {
 	rm -rf "$STAGE"
-	rm -f "$UPD/.list" "$UPD/.names"
-	umount "$BOOT" 2>/dev/null
+	rm -f "$UPD/.list" "$UPD/.names" "$UPD/.clist" "$UPD/.cnames"
+	if [ "$BOOT_PRE" = 1 ]; then
+		rm -rf "$BOOT/cores.new" "$BOOT/cores.old" 2>/dev/null
+		sync
+		mount -o remount,ro "$BOOT" 2>/dev/null
+	else
+		umount "$BOOT" 2>/dev/null
+	fi
 	[ -n "$WD" ] && kill "$WD" 2>/dev/null
 	WD=""
 }
@@ -72,6 +80,7 @@ sum_of() { sha256sum < "$1" | cut -d' ' -f1; }
 
 run() {
 	mountpoint -q "$ROMS" || exit 0
+	mountpoint -q "$BOOT" && BOOT_PRE=1
 	mkdir -p "$UPD"
 	[ -f "$TAR" ] || { rm -rf "$STAGE"; exit 0; }
 
@@ -95,7 +104,7 @@ run() {
 	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
 	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
 	rm -f "$UPD/.list"
-	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
 	for f in Image "$DTB" SHA256SUMS; do
 		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
 	done
@@ -110,13 +119,29 @@ run() {
 	grep -q ' Image$' "$STAGE/SHA256SUMS" && grep -q " $DTB\$" "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover Image and DTB"
 	dd if="$STAGE/Image" bs=1 skip=56 count=4 2>/dev/null | grep -q '^ARMd$' || fail "Image is not an arm64 kernel"
 	[ -s "$STAGE/$DTB" ] || fail "DTB is empty"
+
+	# optional cores.tar: flat tar of *_libretro.so files only, covered by SHA256SUMS
+	cores_b=0
+	if [ -f "$STAGE/cores.tar" ]; then
+		grep -q ' cores\.tar$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover cores.tar"
+		tar -tvf "$STAGE/cores.tar" > "$UPD/.clist" 2>/dev/null || fail "cores.tar is not readable"
+		if grep -qv '^-' "$UPD/.clist"; then fail "cores.tar has non-regular entries"; fi
+		sed 's/.* //; s#^\./##' "$UPD/.clist" > "$UPD/.cnames"
+		if grep -qvxE '[A-Za-z0-9][A-Za-z0-9._-]*_libretro\.so' "$UPD/.cnames"; then fail "cores.tar has unexpected files"; fi
+		cores_b="$(wc -c < "$STAGE/cores.tar")"
+	fi
 	bar 40
 
-	pn="$(find_part GALLA)" || fail "boot partition (GALLA) not found"
-	mkdir -p "$BOOT"
-	mount -t vfat -o noatime,flush,utf8,shortname=mixed "/dev/$pn" "$BOOT" 2>>"$LOG" || fail "cannot mount boot partition"
+	if [ "$BOOT_PRE" = 1 ]; then
+		mount -o remount,rw "$BOOT" 2>>"$LOG" || fail "cannot remount boot partition read-write"
+	else
+		pn="$(find_part GALLA)" || fail "boot partition (GALLA) not found"
+		mkdir -p "$BOOT"
+		mount -t vfat -o noatime,flush,utf8,shortname=mixed "/dev/$pn" "$BOOT" 2>>"$LOG" || fail "cannot mount boot partition"
+	fi
 
-	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB")) / 1024 + 2048 ))
+	# the old Image and cores stay until the new ones are proven, so both copies must fit at once
+	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB") + cores_b) / 1024 + 2048 ))
 	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
 	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
 
@@ -134,8 +159,23 @@ run() {
 	fi
 	bar 92
 
+	# new cores go in beside the old folder first (cores.new), so a half-written set is never used
+	if [ -f "$STAGE/cores.tar" ]; then
+		rm -rf "$BOOT/cores.new"; mkdir -p "$BOOT/cores.new"
+		tar -xf "$STAGE/cores.tar" -C "$BOOT/cores.new" || { rm -rf "$BOOT/cores.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "could not extract cores (boot partition full?)"; }
+		sync
+	fi
+
 	mv -f "$BOOT/$DTB.new" "$BOOT/$DTB" && sync &&
 	mv -f "$BOOT/Image.new" "$BOOT/Image" && sync || fail "could not put new files in place"
+
+	if [ -d "$BOOT/cores.new" ]; then
+		rm -rf "$BOOT/cores.old"
+		[ -d "$BOOT/cores" ] && mv "$BOOT/cores" "$BOOT/cores.old"
+		mv "$BOOT/cores.new" "$BOOT/cores" && sync || fail "could not put new cores in place"
+		rm -rf "$BOOT/cores.old"
+		sync
+	fi
 
 	new="$(cat "$STAGE/VERSION" 2>/dev/null)"
 	rm -f "$TAR"
