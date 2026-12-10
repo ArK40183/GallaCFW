@@ -138,9 +138,10 @@ while :; do
 		# generated binds after the base file's default binds would change nothing: the defaults (and joypad_index 0) would
 		# always win and a pad mapped differently on the first-boot mapper would be wrong in games. Drop every base line
 		# the generated binds redefine, then append them.
-		# N64 cores: have galla-input-cfg also bind the left stick to the d-pad's real source (see the N64 profile below)
+		# N64 and Dreamcast cores: have galla-input-cfg also bind the left stick to the d-pad's real source (see the N64 and
+		# Dreamcast profiles below)
 		stick=0
-		case "${core##*/}" in mupen64plus_next_libretro.so|parallel_n64_libretro.so) stick=1 ;; esac
+		case "${core##*/}" in mupen64plus_next_libretro.so|parallel_n64_libretro.so|flycast_libretro.so) stick=1 ;; esac
 		if GALLA_STICK_FROM_DPAD=$stick /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
 			awk 'NR == FNR { if ($0 !~ /^#/ && (i = index($0, " ="))) gen[substr($0, 1, i - 1)] = 1; next }
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
@@ -348,6 +349,23 @@ SHEOF
 					'mupen64plus-FXAA = "0"' 'mupen64plus-BilinearMode = "standard"' 'mupen64plus-Framerate = "Original"' \
 					'parallel-n64-cpucore = "dynamic_recompiler"' 'parallel-n64-gfxplugin = "auto"' \
 					'parallel-n64-screensize = "640x480"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# Sega Dreamcast (Flycast, GLES 3 renderer, arm64 dynarec). Most 3D games steer with the analog stick, which this
+			# pad does not have, so the D-pad also drives the left stick (GALLA_STICK_FROM_DPAD=1 above), like N64.
+			# Core options (Flycast keeps the old reicast_ key prefix):
+			#  - 640x480 internal resolution (native; cheap on this GPU, and the screen is smaller than that anyway)
+			#  - threaded rendering: the GPU work runs on its own thread instead of stalling the SH4 emulation
+			#  - auto frame skip "some": skips a frame only when the GPU falls behind, so the game keeps its speed
+			#  - audio DSP off: the AICA DSP (reverb and similar effects) is a large CPU cost; turn it on from a PC if a game
+			#    sounds wrong (reicast_enable_dsp = "enabled")
+			# Plus audio_latency 96 ms to ride out slow frames. Edit ROMS:/galla/dreamcast-core-options.cfg from a PC;
+			# delete it to get these defaults back. BIOS (optional): ROMS:/bios/dc/dc_boot.bin and dc_flash.bin.
+			flycast_libretro.so)
+				cfg_set audio_latency 96
+				sopt=/mnt/ROMS/galla/dreamcast-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'reicast_internal_resolution = "640x480"' 'reicast_threaded_rendering = "enabled"' \
+					'reicast_auto_skip_frame = "some"' 'reicast_enable_dsp = "disabled"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
 		esac

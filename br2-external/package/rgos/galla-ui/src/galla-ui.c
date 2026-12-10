@@ -534,9 +534,9 @@ static void scan_dir(const char *dir, int depth)
 	struct dirent *e;
 	int cue = 0;
 	if (!d) return;
-	while ((e = readdir(d))) {                         /* a folder with a .cue: its .bin files are tracks, not games */
+	while ((e = readdir(d))) {                         /* a folder with a .cue or .gdi: its .bin files are tracks, not games */
 		const char *dot = strrchr(e->d_name, '.');
-		if (dot && !strcasecmp(dot, ".cue")) cue = 1;
+		if (dot && (!strcasecmp(dot, ".cue") || !strcasecmp(dot, ".gdi"))) cue = 1;
 	}
 	rewinddir(d);
 	while ((e = readdir(d))) {
