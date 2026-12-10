@@ -1522,13 +1522,34 @@ static void logo_toggle(void)
 
 static void sort_step(int dir);
 
-/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort */
+/* Game shader: "none" or "lcd-grid" in ROMS:/galla/shader (galla-session loads the matching RetroArch preset) */
+#define SHADER_FILE GALLA_DIR "/shader"
+static int shader_lcd = -1;                           /* -1 = not loaded yet */
+
+static int shader_on(void)
+{
+	if (shader_lcd < 0) {
+		char v[32];
+		shader_lcd = !read_file(SHADER_FILE, v, sizeof(v)) && !strncmp(v, "lcd-grid", 8);
+	}
+	return shader_lcd;
+}
+
+static void shader_toggle(void)
+{
+	FILE *f;
+	shader_lcd = !shader_on();
+	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", shader_lcd ? "lcd-grid" : "none"); fclose(f); }
+}
+
+/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort, 5 shader */
 static void custom_step(int which, int dir)
 {
 	if (which == 1) fontsize_toggle();
 	else if (which == 2) density_toggle();
 	else if (which == 3) logo_toggle();
 	else if (which == 4) sort_step(dir);
+	else if (which == 5) shader_toggle();
 	else theme_step(dir);
 }
 
@@ -2556,6 +2577,7 @@ static void build(void)
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
 			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
+			add_item("Shader", shader_on() ? "LCD grid" : "Off", 5);
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
 		} else if (ctx == 2) {                       /* Connectivity */
 			int on = strcmp(wst, "off") && strcmp(wst, "nodev"), conn = !strcmp(wst, "connected");
