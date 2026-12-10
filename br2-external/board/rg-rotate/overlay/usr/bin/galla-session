@@ -222,6 +222,33 @@ SHEOF
 				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# Mega Drive / Master System / Game Gear / SG-1000 / Sega CD (Genesis Plus GX). Full speed here already; the profile
+			# keeps the optional costs off (NTSC/LCD filters, sprite-limit removal, overclock, audio low-pass) and picks the
+			# cheapest YM2612 model. Edit from a PC for accuracy, e.g. genesis_plus_gx_ym2612 = "nuked (ym2612)".
+			genesis_plus_gx_libretro.so)
+				sopt=/mnt/ROMS/galla/genesis-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'genesis_plus_gx_blargg_ntsc_filter = "disabled"' 'genesis_plus_gx_lcd_filter = "disabled"' \
+					'genesis_plus_gx_no_sprite_limit = "disabled"' 'genesis_plus_gx_overclock = "100%"' \
+					'genesis_plus_gx_audio_filter = "disabled"' 'genesis_plus_gx_ym2612 = "mame (ym2612)"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# Super Nintendo (Snes9x): no overclocking, no sprite-flicker or hi-res blending passes, no NTSC filter, cheaper
+			# (linear) sound interpolation than the stock gaussian. Set snes9x_audio_interpolation = "gaussian" for the
+			# hardware-accurate sound, or snes9x_overclock_cycles = "compatible" for fewer slowdowns in laggy games.
+			snes9x_libretro.so)
+				sopt=/mnt/ROMS/galla/snes-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'snes9x_overclock_cycles = "disabled"' 'snes9x_overclock_superfx = "100%"' \
+					'snes9x_reduce_sprite_flicker = "disabled"' 'snes9x_hires_blend = "disabled"' 'snes9x_blargg = "disabled"' \
+					'snes9x_audio_interpolation = "linear"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# PC Engine / PC Engine CD (Beetle PCE Fast): no sprite-limit removal, no overclock, normal CD speed.
+			mednafen_pce_fast_libretro.so)
+				sopt=/mnt/ROMS/galla/pce-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'pce_fast_nospritelimit = "disabled"' 'pce_fast_ocmultiplier = "1"' \
+					'pce_fast_cdspeed = "1"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 			# Game Boy / Game Boy Color / Game Boy Advance (Gambatte, mGBA, plus gpSP and VBA Next when installed). Same idea as
 			# the NES profile: all of these run at full speed here, so the file only guarantees nothing optional costs frames
 			# (no frame blending, no colour-correction pass, no frameskip, no Super Game Boy borders, no audio low-pass) and
