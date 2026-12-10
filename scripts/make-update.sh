@@ -28,6 +28,11 @@ if ls "$CORES"/*_libretro.so >/dev/null 2>&1; then
 	(cd "$CORES" && tar --format=ustar --owner=0 --group=0 --numeric-owner -cf "$tmp/cores.tar" *_libretro.so)
 	members="$members cores.tar"
 fi
+# Dolphin + Triforce add-on (offload-dolphin.sh): shipped as-is, the updater puts it on the GALLA partition.
+if [ -f "$IMAGES/dolphin.sqfs" ]; then
+	cp "$IMAGES/dolphin.sqfs" "$tmp/dolphin.sqfs"
+	members="$members dolphin.sqfs"
+fi
 (cd "$tmp" && sha256sum $members > SHA256SUMS)
 
 # plain ustar, root-owned, fixed member order (SHA256SUMS last)

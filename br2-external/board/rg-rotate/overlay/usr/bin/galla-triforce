@@ -30,6 +30,10 @@ if [ ! -x "$B/bin/dolphin-emu" ]; then
 		mount -t squashfs -o loop,ro "$s" "$B" 2>>"$LOG" && break
 	done
 fi
+if [ ! -x "$B/bin/dolphin-emu" ]; then
+	{ echo "GALLA mounted: $(mountpoint -q /mnt/GALLA && echo yes || echo no); ROMS mounted: $(mountpoint -q "$ROMS" && echo yes || echo no)"
+	  ls -l /mnt/GALLA/dolphin.sqfs "$ROMS/galla/dolphin.sqfs" 2>&1; } >>"$LOG"
+fi
 [ -x "$B/bin/dolphin-emu" ] || die "Triforce needs dolphin.sqfs on the GALLA partition or at ROMS:/galla/dolphin.sqfs"
 [ "$setup" = 1 ] || [ -f "$rom" ] || die "game not found: $rom"
 

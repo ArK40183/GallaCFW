@@ -230,6 +230,8 @@ jobs:
           cp out/images/Image release-assets/Image
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" release-assets/ums512-rg-rotate.dtb
           cp out/images/rootfs.cpio.gz release-assets/rootfs.cpio.gz
+          # Triforce add-on, also usable on its own: drop on the card as ROMS:/galla/dolphin.sqfs
+          [ -f out/images/dolphin.sqfs ] && cp out/images/dolphin.sqfs release-assets/dolphin.sqfs
 
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           ls -lh release-assets
@@ -301,7 +303,7 @@ jobs:
           | Anbernic RG Rotate | [GallaOS-rg-rotate-${RELEASE_TAG}.img.gz](${base}/GallaOS-rg-rotate-${RELEASE_TAG}.img.gz) | Fresh install: full SD card image |
           | Anbernic RG Rotate | [update.tar](${base}/update.tar) | Update an existing GallaOS card without reflashing |
 
-          Also attached: \`Image\`, \`ums512-rg-rotate.dtb\` and \`rootfs.cpio.gz\` (raw boot files), plus [SHA256SUMS](${base}/SHA256SUMS) for integrity checks.
+          Also attached: \`Image\`, \`ums512-rg-rotate.dtb\` and \`rootfs.cpio.gz\` (raw boot files) and \`dolphin.sqfs\` (Triforce add-on; already inside the card image and update.tar, or copy it to \`ROMS:/galla/dolphin.sqfs\`), plus [SHA256SUMS](${base}/SHA256SUMS) for integrity checks.
 
           ## Fresh install
 

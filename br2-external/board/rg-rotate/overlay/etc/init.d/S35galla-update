@@ -2,7 +2,8 @@
 # Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
-#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]
+# dolphin.sqfs (optional) is the Triforce add-on; it replaces /dolphin.sqfs on the GALLA partition.
 # cores.tar (optional) holds the libretro cores that are not baked into the Image; they replace
 # the /cores folder on the GALLA partition. It replaces the kernel+initramfs ("Image") and the DTB on the GALLA boot
 # partition. The tar is validated first and the boot files are swapped in with
@@ -46,6 +47,7 @@ cleanup() {
 	rm -f "$UPD/.list" "$UPD/.names" "$UPD/.clist" "$UPD/.cnames"
 	if [ "$BOOT_PRE" = 1 ]; then
 		rm -rf "$BOOT/cores.new" "$BOOT/cores.old" 2>/dev/null
+		rm -f "$BOOT/dolphin.sqfs.new" 2>/dev/null
 		sync
 		mount -o remount,ro "$BOOT" 2>/dev/null
 	else
@@ -104,7 +106,7 @@ run() {
 	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
 	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
 	rm -f "$UPD/.list"
-	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
 	for f in Image "$DTB" SHA256SUMS; do
 		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
 	done
@@ -130,6 +132,13 @@ run() {
 		if grep -qvxE '[A-Za-z0-9][A-Za-z0-9._-]*_libretro\.so' "$UPD/.cnames"; then fail "cores.tar has unexpected files"; fi
 		cores_b="$(wc -c < "$STAGE/cores.tar")"
 	fi
+	# optional dolphin.sqfs: squashfs image, covered by SHA256SUMS
+	dolphin_b=0
+	if [ -f "$STAGE/dolphin.sqfs" ]; then
+		grep -q ' dolphin\.sqfs$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover dolphin.sqfs"
+		[ "$(dd if="$STAGE/dolphin.sqfs" bs=4 count=1 2>/dev/null)" = "hsqs" ] || fail "dolphin.sqfs is not a squashfs image"
+		dolphin_b="$(wc -c < "$STAGE/dolphin.sqfs")"
+	fi
 	bar 40
 
 	if [ "$BOOT_PRE" = 1 ]; then
@@ -141,7 +150,7 @@ run() {
 	fi
 
 	# the old Image and cores stay until the new ones are proven, so both copies must fit at once
-	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB") + cores_b) / 1024 + 2048 ))
+	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB") + cores_b + dolphin_b) / 1024 + 2048 ))
 	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
 	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
 
@@ -166,6 +175,17 @@ run() {
 		sync
 	fi
 
+	# the Triforce add-on goes in beside the old one too, and is verified before it replaces it
+	if [ -f "$STAGE/dolphin.sqfs" ]; then
+		cp "$STAGE/dolphin.sqfs" "$BOOT/dolphin.sqfs.new" || { rm -f "$BOOT/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "copy of dolphin.sqfs failed (boot partition full?)"; }
+		sync
+		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+		if [ "$(sum_of "$BOOT/dolphin.sqfs.new")" != "$(sum_of "$STAGE/dolphin.sqfs")" ]; then
+			rm -f "$BOOT/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"
+			fail "verification of dolphin.sqfs failed"
+		fi
+	fi
+
 	mv -f "$BOOT/$DTB.new" "$BOOT/$DTB" && sync &&
 	mv -f "$BOOT/Image.new" "$BOOT/Image" && sync || fail "could not put new files in place"
 
@@ -175,6 +195,11 @@ run() {
 		mv "$BOOT/cores.new" "$BOOT/cores" && sync || fail "could not put new cores in place"
 		rm -rf "$BOOT/cores.old"
 		sync
+	fi
+
+	if [ -f "$BOOT/dolphin.sqfs.new" ]; then
+		umount /opt/dolphin 2>/dev/null
+		mv -f "$BOOT/dolphin.sqfs.new" "$BOOT/dolphin.sqfs" && sync || fail "could not put new dolphin.sqfs in place"
 	fi
 
 	new="$(cat "$STAGE/VERSION" 2>/dev/null)"
