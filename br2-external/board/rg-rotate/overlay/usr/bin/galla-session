@@ -222,6 +222,19 @@ SHEOF
 				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# Game Boy / Game Boy Color / Game Boy Advance (Gambatte, mGBA, plus gpSP and VBA Next when installed). Same idea as
+			# the NES profile: all of these run at full speed here, so the file only guarantees nothing optional costs frames
+			# (no frame blending, no colour-correction pass, no frameskip, no Super Game Boy borders, no audio low-pass) and
+			# turns on mGBA's idle-loop skipping, which is a real speed-up on GBA. One file for all four cores (each reads only
+			# its own prefixed keys); edit it from a PC, e.g. mgba_interframe_blending = "mix" to cure LCD flicker in some games.
+			gambatte_libretro.so|mgba_libretro.so|gpsp_libretro.so|vba_next_libretro.so)
+				sopt=/mnt/ROMS/galla/gb-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'gambatte_mix_frames = "disabled"' 'gambatte_gbc_color_correction = "disabled"' \
+					'mgba_idle_optimization = "Remove Known"' 'mgba_frameskip = "0"' 'mgba_interframe_blending = "OFF"' \
+					'mgba_color_correction = "OFF"' 'mgba_sgb_borders = "OFF"' 'mgba_audio_low_pass_filter = "disabled"' \
+					'gpsp_frameskip = "disabled"' 'gpsp_color_correction = "disabled"' 'gpsp_frame_mixing = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 			# NES / Famicom / FDS (FCEUmm, plus Nestopia and QuickNES when installed). All three already run at full speed on
 			# this CPU, so the profile just makes sure nothing optional is switched on that costs frames: no NTSC filter pass,
 			# no overclocking, no sprite-limit removal, low-cost sound. One file serves the three cores (each reads only its own
