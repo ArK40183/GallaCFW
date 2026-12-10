@@ -193,8 +193,12 @@ GMEOF
 		[ -f "$shdir/$shader.glslp" ] || shader=none
 		# RetroArch keeps the first occurrence of a key, so make sure nothing earlier in the file sets these
 		sed -i -e '/^video_shader_enable[ =]/d' -e '/^video_shader_dir[ =]/d' -e '/^video_shader[ =]/d' "$cfg"
+		# "none" = no shader pass at all (a pass-through preset would still cost an extra render pass every frame). The dir and
+		# preset stay set so the in-game menu's Shader item still cycles from the right place, and RetroArch turns the shader
+		# on by itself when a preset is loaded.
+		shon=true; [ "$shader" = none ] && shon=false
 		cat >>"$cfg" <<SHEOF
-video_shader_enable = "true"
+video_shader_enable = "$shon"
 video_shader_dir = "$shdir"
 video_shader = "$shdir/$shader.glslp"
 SHEOF
