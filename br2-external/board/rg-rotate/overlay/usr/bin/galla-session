@@ -222,6 +222,22 @@ SHEOF
 				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# PlayStation (PCSX ReARMed) profile. The ari64 dynarec (drc) is what makes this core fast, so it is written out
+			# explicitly; the rest are the cheap choices on a small CPU:
+			#  - gpu_thread_rendering async: the software GPU renders on a second core instead of stealing time from the CPU
+			#    emulation (set it to "disabled" if a game shows missing polygons or flicker)
+			#  - spu_interpolation simple: the cheapest sound interpolation (gaussian is the stock default)
+			#  - neon_enhancement off: the "enhanced resolution" mode costs a lot and is not worth it on a handheld screen
+			#  - frameskip off: audio stays in sync because the dynarec keeps full speed; use "auto" from a PC if a game drops frames
+			# Options live in ROMS:/galla/psx-core-options.cfg, created once and never overwritten (delete it to get these
+			# defaults back). Existing key names the core does not know are simply ignored.
+			pcsx_rearmed_libretro.so)
+				sopt=/mnt/ROMS/galla/psx-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'pcsx_rearmed_drc = "enabled"' 'pcsx_rearmed_gpu_thread_rendering = "async"' \
+					'pcsx_rearmed_spu_interpolation = "simple"' 'pcsx_rearmed_neon_enhancement_enable = "disabled"' \
+					'pcsx_rearmed_frameskip_type = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 		esac
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
@@ -329,8 +345,10 @@ SHEOF
 			fi
 			# A GPU that probes but cannot run jobs (no clock, no power, no IRQ) reports a renderer and then never presents a
 			# frame: the screen stays grey. Give it a few seconds to fault before trusting it.
+			# (A path that already rendered and passed this check earlier in this boot is remembered in mesa.pick, so the
+			# settle wait is skipped for it: that is 4 s off every launch after the first. Faults are still looked for.)
 			if [ "$verdict" = ok ] && [ "$t" != software ] && [ "$t" != user ]; then
-				sleep 4
+				[ "$pick" = "$t" ] || sleep 4
 				faults="$(gpu_fault "$dbase")"
 				if [ -n "$faults" ]; then verdict=gpufault; echo "$faults" >>/run/galla/ladder.log
 				elif ! kill -0 "$ra" 2>/dev/null; then verdict=exited; fi
