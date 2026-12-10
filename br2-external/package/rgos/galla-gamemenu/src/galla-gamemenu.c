@@ -11,9 +11,9 @@
  *   - restart          RESET
  *   - quit             QUIT (galla-session then goes back to the launcher)
  *   - the panel        a RetroArch image overlay (/run/galla/gamemenu/gamemenu.cfg) with 1 + NITEMS screens:
- *                      0 = nothing, 1.. = the panel with that item highlighted, in selection order. The only overlay
- *                      command RetroArch offers is OVERLAY_NEXT (step to the next screen, wrapping), so the ring must
- *                      contain exactly those screens and g.shown must mirror it: Down is one step, Up wraps round.
+ *                      0 = nothing, 1.. = the panel with that item highlighted, in selection order. Moving the
+ *                      selection (or opening/closing) is one OVERLAY_GOTO <screen> command, a command our RetroArch
+ *                      patch adds, so every move is a single frame in both directions with nothing shown in between.
  *
  * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
  * (gradient background and embers, header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
@@ -51,10 +51,7 @@
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
 enum { IT_RESUME, IT_RESTART, IT_SHADER, IT_QUIT, NITEMS };
-/* The overlay ring is exactly: 0 = hidden, then one screen per item in selection order (Resume, Restart, Quit).
- * RetroArch can only step FORWARD through it (OVERLAY_NEXT) and wraps at the end, so g.shown must model that ring
- * exactly. Every screen in the ring is crossed when moving "backwards"; extra screens (slide-out frames) used to sit
- * in it, which made D-pad Down run through them and slide the menu away. Keep the ring to hidden + menu screens. */
+/* Overlay screens: 0 = hidden, then one per item in selection order. OVERLAY_GOTO jumps to any of them directly. */
 #define OVERLAYS (1 + NITEMS)
 
 static const struct { const char *file, *label; } ITEMS[NITEMS] = {
@@ -582,16 +579,17 @@ static int game_sync(void)
 	return pid && ra_ready(pid);
 }
 
-/* Step the overlay forward to `screen`. The ring is hidden -> Resume -> Restart -> Quit -> hidden, and g.shown tracks
- * RetroArch's real position in it. D-pad Down is one step; Up has to go round the ring. */
+/* Show overlay screen `screen`. galla-retroarch carries a patch adding OVERLAY_GOTO <index>, which jumps straight there
+ * in one frame, in either direction. (Stock OVERLAY_NEXT only steps forward, so going Up used to run round the whole
+ * ring and flash every other screen, including the hidden one, on the way.) g.shown tracks RetroArch's position. */
 static int overlay_to(int screen)
 {
-	int steps = (screen - g.shown + OVERLAYS) % OVERLAYS;
+	char cmd[32];
 
-	while (steps--) {
-		if (ra_send("OVERLAY_NEXT\n")) return -1;
-		g.shown = (g.shown + 1) % OVERLAYS;
-	}
+	if (screen == g.shown) return 0;
+	snprintf(cmd, sizeof(cmd), "OVERLAY_GOTO %d\n", screen);
+	if (ra_send(cmd)) return -1;
+	g.shown = screen;
 	return 0;
 }
 
