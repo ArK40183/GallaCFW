@@ -1,7 +1,7 @@
 /*
  * galla-gamemenu: the in-game side menu.
  *
- * While RetroArch runs, a quick tap of the pad's Menu button (BTN_MODE) pauses the game and slides a menu in from the
+ * While RetroArch runs, a quick tap of the pad's Menu button (BTN_MODE) pauses the game and shows a menu on the
  * left edge of the screen: Resume / Restart / Quit. D-pad Up/Down moves, A (or Start) picks, B (or Menu again) resumes.
  * Holding Menu together with another button is untouched: those are RetroArch's hotkeys (Menu+Start exit, ...).
  *
@@ -11,10 +11,9 @@
  *   - restart          RESET
  *   - quit             QUIT (galla-session then goes back to the launcher)
  *   - the panel        a RetroArch image overlay (/run/galla/gamemenu/gamemenu.cfg) with 1 + NITEMS screens:
- *                      0 = nothing, 1.. = the panel with that item highlighted. The only overlay command RetroArch
- *                      offers is OVERLAY_NEXT (step to the next screen, wrapping). Screens are ordered in reverse
- *                      selection order (Quit, Restart, Resume) so UP moves forward directly instead of crossing
- *                      the hidden screen and briefly making the menu disappear.
+ *                      0 = nothing, 1.. = the panel with that item highlighted, in selection order. The only overlay
+ *                      command RetroArch offers is OVERLAY_NEXT (step to the next screen, wrapping), so the ring must
+ *                      contain exactly those screens and g.shown must mirror it: Down is one step, Up wraps round.
  *
  * The panel is real UI, not shipped artwork: `galla-gamemenu --render <dir> [title]` draws it with GallaUI's own widgets
  * (gradient background and embers, header, list rows, button-cap footer, pixel font and the launcher's saved color scheme) from the item table below
@@ -52,10 +51,11 @@
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
 enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
-#define EXIT_FRAMES 5
-#define MENU_SCREENS (1 + NITEMS)
-#define EXIT_START MENU_SCREENS
-#define OVERLAYS (MENU_SCREENS + EXIT_FRAMES) /* hidden, menu selections, then slide-out frames */
+/* The overlay ring is exactly: 0 = hidden, then one screen per item in selection order (Resume, Restart, Quit).
+ * RetroArch can only step FORWARD through it (OVERLAY_NEXT) and wraps at the end, so g.shown must model that ring
+ * exactly. Every screen in the ring is crossed when moving "backwards"; extra screens (slide-out frames) used to sit
+ * in it, which made D-pad Down run through them and slide the menu away. Keep the ring to hidden + menu screens. */
+#define OVERLAYS (1 + NITEMS)
 
 static const struct { const char *file, *label; } ITEMS[NITEMS] = {
 	[IT_RESUME]  = { "resume",  "Resume" },
@@ -443,36 +443,6 @@ static int write_screen(const char *dir, const char *name, int selected, const c
 	return write_png(path, big, LOGICAL * SCALE, LOGICAL * SCALE);
 }
 
-/* Render the panel moving left while keeping the game's dimming layer stationary.  Each frame is
- * a complete overlay image: the dim layer covers the whole screen and the panel pixels are shifted. */
-static int write_exit_frame(const char *dir, int frame, const char *title)
-{
-	static uint8_t source[LOGICAL * LOGICAL * 4];
-	static uint8_t big[LOGICAL * SCALE * LOGICAL * SCALE * 4];
-	char path[300], name[32];
-	int offset = (PANEL_W + 4) * frame / EXIT_FRAMES;
-
-	/* Keep the default Resume row highlighted during the close animation. Repainting
-	 * an unselected list here made the menu appear to jump vertically as it closed. */
-	paint(IT_RESUME, title);
-	memcpy(source, canvas, sizeof(source));
-	memset(canvas, 0, sizeof(canvas));
-	rect_a(0, 0, LOGICAL, LOGICAL, K_BLACK, 110);
-	/* Slide left with a fixed vertical origin. */
-	for (int y = 0; y < LOGICAL; y++)
-		for (int x = 0; x < PANEL_W + 3 - offset && x < LOGICAL; x++) {
-			int sx = x + offset;
-			if (sx < PANEL_W + 3)
-				memcpy(canvas + (y * LOGICAL + x) * 4, source + (y * LOGICAL + sx) * 4, 4);
-		}
-	for (int y = 0; y < LOGICAL * SCALE; y++)
-		for (int x = 0; x < LOGICAL * SCALE; x++)
-			memcpy(big + (y * LOGICAL * SCALE + x) * 4, canvas + ((y / SCALE) * LOGICAL + x / SCALE) * 4, 4);
-	snprintf(name, sizeof(name), "exit%d", frame);
-	snprintf(path, sizeof(path), "%s/%s.png", dir, name);
-	return write_png(path, big, LOGICAL * SCALE, LOGICAL * SCALE);
-}
-
 /* Draws every screen into dir and writes gamemenu.cfg last, so its presence means the set is complete. */
 static int render_overlay(const char *dir, const char *title)
 {
@@ -488,18 +458,15 @@ static int render_overlay(const char *dir, const char *title)
 	if (!write_png(tmp, blank, 16, 16)) return -1;
 	for (int i = 0; i < NITEMS; i++)
 		if (!write_screen(dir, ITEMS[i].file, i, title)) return -1;
-	for (int i = 1; i <= EXIT_FRAMES; i++)
-		if (!write_exit_frame(dir, i, title)) return -1;
 
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 	if (!(f = fopen(tmp, "w"))) return -1;
 	fprintf(f, "overlays = %d\n\n", OVERLAYS);
 	for (int i = 0; i < OVERLAYS; i++) {
-		/* Hidden first, then menu choices in reverse selection order, then slide-out frames. */
+		/* Hidden first, then the menu choices in selection order. */
 		char n[32];
 		if (i == 0) snprintf(n, sizeof(n), "hidden");
-		else if (i < MENU_SCREENS) snprintf(n, sizeof(n), "%s", ITEMS[NITEMS - i].file);
-		else snprintf(n, sizeof(n), "exit%d", i - EXIT_START + 1);
+		else snprintf(n, sizeof(n), "%s", ITEMS[i - 1].file);
 		fprintf(f, "overlay%d_overlay = \"%s.png\"\noverlay%d_name = \"%s\"\noverlay%d_full_screen = true\noverlay%d_descs = 0\n\n",
 			i, n, i, n, i, i);
 	}
@@ -614,6 +581,8 @@ static int game_sync(void)
 	return pid && ra_ready(pid);
 }
 
+/* Step the overlay forward to `screen`. The ring is hidden -> Resume -> Restart -> Quit -> hidden, and g.shown tracks
+ * RetroArch's real position in it. D-pad Down is one step; Up has to go round the ring. */
 static int overlay_to(int screen)
 {
 	int steps = (screen - g.shown + OVERLAYS) % OVERLAYS;
@@ -621,24 +590,6 @@ static int overlay_to(int screen)
 	while (steps--) {
 		if (ra_send("OVERLAY_NEXT\n")) return -1;
 		g.shown = (g.shown + 1) % OVERLAYS;
-	}
-	return 0;
-}
-
-/* Keep selection navigation on the original four-screen ring; slide frames are only used on close. */
-static int overlay_to_menu(int screen)
-{
-	/* A previous close can be interrupted while the overlay is on one of the
-	 * slide-out frames. Those frames are outside the menu's four-screen ring;
-	 * doing modulo MENU_SCREENS with that index produces a negative step count
-	 * and leaves the panel stranded halfway off-screen. Recover through the
-	 * full overlay ring to the hidden screen before doing menu navigation. */
-	if (g.shown >= MENU_SCREENS && overlay_to(0)) return -1;
-
-	int steps = (screen - g.shown + MENU_SCREENS) % MENU_SCREENS;
-	while (steps--) {
-		if (ra_send("OVERLAY_NEXT\n")) return -1;
-		g.shown = (g.shown + 1) % MENU_SCREENS;
 	}
 	return 0;
 }
@@ -653,7 +604,7 @@ static int set_paused(int want)
 
 static int overlay_for_selection(int selected)
 {
-	return NITEMS - selected;
+	return selected + 1;
 }
 
 static void menu_open(void)
@@ -666,14 +617,7 @@ static void menu_open(void)
 	 * appeared while its kernel key-repeat events were still arriving. Require release
 	 * and a fresh press before that direction can navigate the new menu. */
 	for (int i = 0; i < 2; i++) g.dpad_blocked[i] = g.dpad_held[i];
-	/* The overlay must be on the hidden screen here. If an earlier close was cut short it can be on a slide-out frame;
-	 * step on round to hidden first (those screens are blank or nearly so) instead of opening on a half-slid panel. */
-	if (g.shown >= MENU_SCREENS && overlay_to(0)) {
-		set_paused(0);
-		g.open = 0;
-		return;
-	}
-	if (overlay_to_menu(overlay_for_selection(g.sel))) {
+	if (overlay_to(overlay_for_selection(g.sel))) {
 		/* Do not leave the game paused behind a menu that never appeared. */
 		g.open = 0;
 		g.armed = 0;
@@ -683,14 +627,8 @@ static void menu_open(void)
 
 static void menu_close(void)
 {
-	/* Step through pre-rendered frames so the panel slides completely off the left edge
-	 * instead of vanishing. The final OVERLAY_NEXT lands on the hidden screen. */
-	/* Route to the Resume screen, which comes right before exit frame 1 in cfg order. */
-	if (overlay_to(overlay_for_selection(IT_RESUME))) return;
-	for (int i = 0; i < EXIT_FRAMES + 1; i++) {
-		if (ra_send("OVERLAY_NEXT\n")) break;
-		g.shown = (g.shown + 1) % OVERLAYS;
-	}
+	/* Step on round to the hidden screen, then unpause. */
+	if (overlay_to(0)) return;
 	set_paused(0);
 	g.open = 0;
 	g.armed = 0;
@@ -700,8 +638,8 @@ static void menu_move(int dir)
 {
 	int sel = g.sel + dir;
 
-	if (sel < 0 || sel >= NITEMS) return;   /* no wrap: going past the ends would flash the empty screen */
-	if (overlay_to_menu(overlay_for_selection(sel)) == 0) g.sel = sel;
+	if (sel < 0 || sel >= NITEMS) return;   /* no wrap at the ends */
+	if (overlay_to(overlay_for_selection(sel)) == 0) g.sel = sel;
 }
 
 static void menu_pick(void)
