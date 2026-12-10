@@ -39,3 +39,11 @@ define GALLA_OFFLOAD_CORES
 	BINARIES_DIR="$(BINARIES_DIR)" sh $(GALLA_BOARD_DIR)/offload-cores.sh "$(TARGET_DIR)"
 endef
 TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_CORES
+
+# Dolphin (Triforce): packed into $(BINARIES_DIR)/dolphin.sqfs and removed from the initramfs, like the cores above.
+# make-sdcard.sh puts dolphin.sqfs on the GALLA partition; it can also be dropped on the card as ROMS:/galla/dolphin.sqfs.
+define GALLA_OFFLOAD_DOLPHIN
+	BINARIES_DIR="$(BINARIES_DIR)" READELF="$(TARGET_READELF)" MKSQUASHFS="$(HOST_DIR)/bin/mksquashfs" \
+		sh $(GALLA_BOARD_DIR)/offload-dolphin.sh "$(TARGET_DIR)"
+endef
+TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_DOLPHIN

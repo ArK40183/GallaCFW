@@ -1,0 +1,28 @@
+config BR2_PACKAGE_GALLA_DOLPHIN
+	bool "galla-dolphin (Triforce)"
+	depends on BR2_aarch64
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_12
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	select BR2_PACKAGE_HOST_SQUASHFS
+	select BR2_PACKAGE_QT6BASE
+	select BR2_PACKAGE_QT6BASE_GUI
+	select BR2_PACKAGE_QT6BASE_WIDGETS
+	select BR2_PACKAGE_QT6SVG
+	select BR2_PACKAGE_QT6WAYLAND
+	select BR2_PACKAGE_WAYLAND
+	select BR2_PACKAGE_WAYLAND_PROTOCOLS
+	select BR2_PACKAGE_CAGE
+	select BR2_PACKAGE_LIBEVDEV
+	select BR2_PACKAGE_ALSA_LIB
+	help
+	  Standalone Dolphin (mainline 2609b, which carries crediar's Triforce
+	  support) plus the cage kiosk compositor it renders in. Built for the
+	  Sega/Namco/Nintendo Triforce arcade games only (no GameCube/Wii
+	  library is set up). Everything is moved out of the initramfs into
+	  dolphin.sqfs (see board/rg-rotate/offload-dolphin.sh).
+
+comment "galla-dolphin needs aarch64, a toolchain w/ C++, threads, gcc >= 12 and OpenGL ES"
+	depends on !BR2_aarch64 || !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_12 || !BR2_PACKAGE_HAS_LIBGLES

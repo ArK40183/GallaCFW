@@ -9,6 +9,10 @@ CORE_DIR=/usr/lib/libretro
 core_for() { /usr/bin/galla-coreinst default "$1"; }
 find_core() { /usr/bin/galla-coreinst find "$1"; }
 mkdir -p /run/galla /root
+# Applications > Dolphin Setup (Dolphin's full window, to map the pad once): written to the card if missing
+if [ -d /mnt/ROMS/galla/apps ] && [ ! -f /mnt/ROMS/galla/apps/dolphin-setup.sh ]; then
+	printf '%s\n' '# Dolphin settings and pad mapping (needs the Triforce add-on, dolphin.sqfs)' 'exec /usr/bin/galla-triforce --setup' >/mnt/ROMS/galla/apps/dolphin-setup.sh 2>/dev/null
+fi
 
 # percent -> dB for audio_volume, 20*log10(p/100). BusyBox awk here has no libm (no log()), so ln is a series:
 # halve-reduce x into [0.5,1], then ln(x) = 2*(z + z^3/3 + z^5/5 ...) with z = (x-1)/(x+1).
@@ -121,6 +125,10 @@ while :; do
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
 		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
 		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
+		if [ "$sys" = "triforce" ]; then
+			/usr/bin/galla-triforce "$rom"
+			continue
+		fi
 		if [ "$sys" = "app" ]; then
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue

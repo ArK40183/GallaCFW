@@ -475,7 +475,7 @@ static int core_list(const char **out, int max)
 	int n = 0;
 	for (int y = 0; y < nsys; y++) {
 		int dup = 0;
-		if (!systems[y].core[0]) continue;
+		if (!systems[y].core[0] || systems[y].core[0] == '@') continue;   /* @name = launched by its own script, not a libretro core */
 		for (int i = 0; i < n; i++) if (!strcmp(out[i], systems[y].core)) dup = 1;
 		if (!dup && n < max) out[n++] = systems[y].core;
 	}

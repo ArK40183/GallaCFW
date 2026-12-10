@@ -29,12 +29,15 @@ DTBFILE="$(find "$IMAGES" -name "$DTB" | head -n1)"
 CORES_DIR="$IMAGES/cores"
 HAVE_CORES=0
 ls "$CORES_DIR"/*_libretro.so >/dev/null 2>&1 && HAVE_CORES=1
+DOLPHIN_SQFS="$IMAGES/dolphin.sqfs"
+HAVE_DOLPHIN=0; dolphin_kb=0
+[ -f "$DOLPHIN_SQFS" ] && { HAVE_DOLPHIN=1; dolphin_kb=$(( $(stat -c %s "$DOLPHIN_SQFS") / 1024 + 1 )); }
 payload_kb=$(( ($(stat -c %s "$KERNEL") + $(stat -c %s "$DTBFILE")) / 1024 ))
 [ "$HAVE_CORES" = 1 ] && payload_kb=$(( payload_kb + $(du -sk "$CORES_DIR" | cut -f1) ))
 # An on-device update writes the new Image and cores next to the old ones before swapping them,
 # so the partition has to hold the payload twice, plus some room to spare. At least 256 MiB.
 if [ -z "$BOOT_MB" ]; then
-	BOOT_MB=$(( (2 * payload_kb) / 1024 + 64 ))
+	BOOT_MB=$(( (2 * payload_kb + dolphin_kb) / 1024 + 64 ))
 	[ "$BOOT_MB" -ge 256 ] || BOOT_MB=256
 fi
 echo "Image: $(( $(stat -c %s "$KERNEL") / 1024 )) KiB, cores on boot partition: $([ "$HAVE_CORES" = 1 ] && du -sk "$CORES_DIR" | cut -f1 || echo 0) KiB, boot partition: ${BOOT_MB} MiB"
@@ -91,6 +94,8 @@ if [ "$HAVE_CORES" = 1 ]; then
 	mcopy -i "$tmp/boot.img" "$CORES_DIR"/*_libretro.so ::/cores/
 fi
 mcopy -i "$tmp/boot.img" "$tmp/extlinux.conf"  ::/extlinux/extlinux.conf
+# Dolphin + Triforce add-on (see board/rg-rotate/offload-dolphin.sh); not part of update.tar
+[ "$HAVE_DOLPHIN" = 1 ] && mcopy -i "$tmp/boot.img" "$DOLPHIN_SQFS" ::/dolphin.sqfs
 
 truncate -s "$((TOTAL * MiB))" "$OUT"
 {

@@ -131,6 +131,7 @@ cmd_remove() {
 }
 
 cmd_default() {
+	c="$(awk -F"|" -v d="$1" '$1==d{print $4; exit}' "$CORES_CONF" 2>/dev/null)"; case "$c" in @*) return 0 ;; esac
 	safe "$1" || return 1
 	def="$(default_of "$1")"
 	if [ -n "$def" ] && p="$(find_core "$def")"; then echo "$p"; return 0; fi

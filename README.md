@@ -10,7 +10,7 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Fast boot:** the whole OS runs from RAM (initramfs inside the kernel `Image`); the boot logo shows as soon as the display driver is up.
 - **Zero-setup SD card:** first boot creates a FAT32 `ROMS` partition in the free space. Disks without a `GALLA` partition are never touched, so the internal eMMC is safe.
 - **Drop-in ROMs:** put games anywhere under `roms/`, at any depth. No fixed system folders ([ROMs](#roms)).
-- **23 systems out of the box:** NES / Famicom Disk System, Super Nintendo, Nintendo 64, Sega Dreamcast, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, PICO-8, Sega Saturn ([Cores](#cores)).
+- **24 systems out of the box:** NES / Famicom Disk System, Super Nintendo, Nintendo 64, Sega Dreamcast, PC Engine / CD, Atari 2600, PlayStation, Game Boy / Color / Advance, Neo Geo Pocket / Color, Mega Drive, Master System, Game Gear, SG-1000, Sega CD, WonderSwan / Color, PICO-8, Sega Saturn ([Cores](#cores)).
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **Drop-in shaders:** built-in Off / LCD grid / DMG (Game Boy) screen shaders, and any `.glsl` or `.glslp` you put in `ROMS:/galla/shaders/` shows up in the shader list automatically ([Shaders](#shaders)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
@@ -71,6 +71,19 @@ The Core choice in the options menu lists every core named in `cores.conf`, what
 Core source revisions are pinned in each `galla-core-*.mk`; bump the revision there to update a core. Yabause is software-rendered and Saturn performance varies substantially by game and device. PICO-8 cartridges go in `ROMS:/roms/pico8/` (or any folder named `pico8`); FAKE-08 supports `.p8` and cartridge `.png` files. FAKE-08 is a compatibility implementation, not the official PICO-8 runtime.
 Nintendo 64 uses Mupen64Plus-Next (GLideN64, GLES3 build, aarch64 dynarec); performance varies by game. The pad has no analog sticks, so for N64 cores the D-pad also drives the left stick; the C buttons default to the right stick and can be remapped in RetroArch's Quick Menu > Controls. Core options are written once to `ROMS:/galla/n64-core-options.cfg` (edit from a PC; delete to restore the defaults). ParaLLEl N64 is offered in the Core Installer as an alternative; it must be a GLES (or GL-free) aarch64 build to load.
 Sega Dreamcast uses Flycast (upstream release, built with CMake `LIBRETRO=ON`, GLES 3 renderer, arm64 dynarec, no Vulkan). Put games in `ROMS:/roms/dreamcast/` (or any folder named `dreamcast`); `.gdi` and `.cdi` are recognised anywhere, while `.chd` / `.cue` need the folder because other CD systems share them. The `.bin` / `.raw` tracks next to a `.gdi` are hidden. As on N64 the D-pad also drives the left stick. Core options (640x480, threaded rendering, automatic frame skip, audio DSP off) are written once to `ROMS:/galla/dreamcast-core-options.cfg`. Naomi / Atomiswave arcade sets are not set up as a system.
+
+
+### Sega / Nintendo Triforce (standalone Dolphin)
+
+Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carries crediar's Triforce support and switches to Triforce mode by itself when it detects a Triforce game). Only Triforce is set up: there is no GameCube or Wii system.
+
+- Package `galla-dolphin` builds Dolphin's Qt frontend for GLES (no Vulkan) and runs it in batch mode inside `cage`, a one-window Wayland compositor on DRM, because Dolphin has no KMS/GBM window system of its own.
+- Dolphin, cage, Qt and their libraries are **not** in the initramfs. `board/rg-rotate/offload-dolphin.sh` packs them into `dolphin.sqfs`; `make-sdcard.sh` puts it on the GALLA partition, and a copy at `ROMS:/galla/dolphin.sqfs` also works (it is not part of `update.tar`). `galla-triforce` loop-mounts it at `/opt/dolphin`.
+- Games go in `ROMS:/roms/triforce/` (the folder name is required: `.iso` is shared with other systems). Use one **decrypted `.iso` per game**, not MAME archives. No BIOS is needed.
+- Everything Dolphin saves lives in `ROMS:/galla/dolphin/`. First-run `Config/Dolphin.ini` and `Config/GFX.ini` are written once (ARM64 JIT, OpenGL as GLES, native resolution, ALSA); edit them from a PC. Delete them to get the defaults back.
+- **Pad mapping:** do it once in *Applications > Dolphin Setup* (Dolphin's full window; needs a touchscreen, mouse or keyboard). The pad shows up to Dolphin as the evdev device `galla-serialpad`. Map the Triforce controls (Coin, Service, Test) in Dolphin's controller settings.
+- **Menu + Select** quits the game (`galla-quitwatch`). The log of the last run is `ROMS:/galla/triforce-last.log`.
+- The Mali-G52 and two Cortex-A75 cores are well below what Dolphin is normally run on: expect to tune `GFX.ini` per game, and some games may not reach full speed.
 
 ### Keeping the kernel Image small
 

@@ -1,0 +1,137 @@
+#!/bin/sh
+# galla-triforce [--setup] [<game>]: run a Triforce game in standalone Dolphin, or (--setup) Dolphin's full window.
+#
+# Dolphin has no KMS/GBM window system, so it runs inside cage (a one-window Wayland compositor on DRM) with the Qt
+# frontend in batch mode (-b -e). Mainline Dolphin switches to Triforce mode by itself when it sees a Triforce game.
+# Dolphin, cage and Qt are not in the initramfs: they live in dolphin.sqfs (GALLA partition, or ROMS:/galla/dolphin.sqfs)
+# which is loop-mounted at /opt/dolphin.
+# Everything Dolphin saves (config, memory cards, shader cache, states) is in ROMS:/galla/dolphin, editable from a PC.
+# Menu + Select quits the game (galla-quitwatch). Log of the last run: ROMS:/galla/triforce-last.log.
+export HOME=/root
+B=/opt/dolphin
+ROMS=/mnt/ROMS
+U=$ROMS/galla/dolphin
+LOG=/run/galla/triforce.log
+mkdir -p /run/galla /root "$U/Config" 2>/dev/null
+chmod 700 /run/galla 2>/dev/null
+: >"$LOG"
+
+setup=0; [ "$1" = "--setup" ] && { setup=1; shift; }
+rom="$1"
+
+fin() { cp "$LOG" "$ROMS/galla/triforce-last.log" 2>/dev/null; }
+die() { echo "$*" >>"$LOG"; fin; sleep 4; exit 1; }
+
+# --- the Dolphin bundle
+if [ ! -x "$B/bin/dolphin-emu" ]; then
+	mkdir -p "$B"
+	for s in /mnt/GALLA/dolphin.sqfs "$ROMS/galla/dolphin.sqfs"; do
+		[ -f "$s" ] || continue
+		mount -t squashfs -o loop,ro "$s" "$B" 2>>"$LOG" && break
+	done
+fi
+[ -x "$B/bin/dolphin-emu" ] || die "Triforce needs dolphin.sqfs on the GALLA partition or at ROMS:/galla/dolphin.sqfs"
+[ "$setup" = 1 ] || [ -f "$rom" ] || die "game not found: $rom"
+
+# --- first-run settings (created once, never overwritten: edit them from a PC or in Dolphin Setup)
+#  JIT ARM64 CPU core, OpenGL backend run as GLES (Mesa here has no desktop GL), native resolution, no ubershader
+#  stutter-hiding (too heavy for the Mali-G52), ALSA audio, no confirm-on-stop.
+[ -f "$U/Config/Dolphin.ini" ] || cat >"$U/Config/Dolphin.ini" <<'INI'
+[Core]
+CPUCore = 4
+GFXBackend = OGL
+SyncOnSkipIdle = True
+[Interface]
+ConfirmStop = False
+UsePanicHandlers = False
+[Display]
+Fullscreen = True
+[DSP]
+Backend = ALSA
+INI
+[ -f "$U/Config/GFX.ini" ] || cat >"$U/Config/GFX.ini" <<'INI'
+[Settings]
+PreferGLES = True
+InternalResolution = 1
+ShaderCompilationMode = 0
+WaitForShadersBeforeStarting = False
+[Hardware]
+VSync = True
+[Hacks]
+EFBToTextureEnable = True
+EFBScaledCopy = True
+BBoxEnable = False
+INI
+
+# --- audio: Dolphin's ALSA output opens "default"; point it at the card galla-audio-prep picked (as RetroArch gets)
+adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
+[ -n "$adev" ] && printf 'pcm.!default { type plug slave.pcm "%s" }\n' "$adev" >/root/.asoundrc
+
+# --- environment
+export XDG_RUNTIME_DIR=/run/galla
+export LD_LIBRARY_PATH="$B/lib"
+export QT_PLUGIN_PATH="$B/plugins" QT_QPA_PLATFORM=wayland
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export WLR_BACKENDS=drm,libinput WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=gles2 LIBSEAT_BACKEND=builtin
+rn="$(ls /dev/dri/renderD* 2>/dev/null | head -n 1)"; [ -n "$rn" ] && export WLR_RENDER_DRM_DEVICE="$rn"
+mkdir -p /tmp/mesa-cache
+export MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M
+[ -f "$ROMS/galla/env.sh" ] && ( . "$ROMS/galla/env.sh" ) >/dev/null 2>&1 && . "$ROMS/galla/env.sh"
+
+# GPU path: same idea as galla-session. Reuse the path a RetroArch game proved this boot; with none known, try Mesa's
+# default first and, if cage dies at once, once more through a kmsro driver name (the display, sprd, has no Mesa driver).
+pick="$(cat /run/galla/mesa.pick 2>/dev/null)"
+alt=""
+for n in kmsro rockchip meson mediatek pl111 sun4i-drm stm komeda kirin imx-drm; do
+	[ -e "/usr/lib/dri/${n}_dri.so" ] && { alt="$n"; break; }
+done
+tries="default"
+case "$pick" in
+	software) tries="software" ;;
+	''|default|user) [ -n "$alt" ] && tries="default $alt" ;;
+	*) tries="$pick" ;;
+esac
+
+# --- game-time CPU governor, restored afterwards
+: >/run/galla/gov.saved
+for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+	[ -w "$g" ] || continue
+	echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
+	echo performance >"$g" 2>/dev/null
+done
+
+run_once() {   # <mesa choice>
+	case "$1" in
+		default) ov="GALLA_NOOP=1" ;;
+		software) ov="LIBGL_ALWAYS_SOFTWARE=1" ;;
+		*) ov="MESA_LOADER_DRIVER_OVERRIDE=$1" ;;
+	esac
+	echo "== try $1 ($(date '+%T' 2>/dev/null))" >>"$LOG"
+	if [ "$setup" = 1 ]; then
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -u "$U" >>"$LOG" 2>&1 &
+	else
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -b -e "$rom" -u "$U" >>"$LOG" 2>&1 &
+	fi
+	cp=$!
+	/usr/bin/galla-quitwatch "$cp" 2>>"$LOG" &
+	qw=$!
+	wait "$cp" 2>/dev/null; rc=$?
+	kill "$qw" 2>/dev/null
+	return "$rc"
+}
+
+for t in $tries; do
+	t0="$(cut -d. -f1 /proc/uptime)"
+	run_once "$t" && break
+	t1="$(cut -d. -f1 /proc/uptime)"
+	# cage/Dolphin died within seconds: a GPU-path problem is worth the next choice, a long run that ended is not
+	[ $((t1 - t0)) -ge 15 ] && break
+done
+
+# --- restore governors, keep the log where a PC can read it
+while read -r g v; do
+	[ -n "$v" ] && [ -w "$g" ] && echo "$v" >"$g" 2>/dev/null
+done </run/galla/gov.saved
+rm -f /root/.asoundrc
+fin
+exit 0
