@@ -1,0 +1,10 @@
+config BR2_PACKAGE_GALLA_CORE_MUPEN64PLUS_NEXT
+	bool "galla-core-mupen64plus-next"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	help
+	  Libretro Nintendo 64 core (Mupen64Plus-Next: mupen64plus with
+	  the GLideN64 renderer). Built for GLES with the aarch64 dynarec.
+
+comment "galla-core-mupen64plus-next needs OpenGL ES"
+	depends on !BR2_PACKAGE_HAS_LIBGLES
