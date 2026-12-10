@@ -74,19 +74,18 @@ setup() {
 
 	: >/run/galla/mount.log
 	if ! mount_roms; then
-		# An existing ROMS that will not mount (e.g. the card was pulled mid-write) is usually repairable:
-		# try that first, because reformatting wipes every ROM and save on the card.
+		# An existing ROMS that will not mount (e.g. the card was pulled mid-write) is usually repairable, so try that.
+		# It is NEVER reformatted here: a mount failure can also mean a filesystem this kernel cannot read (exFAT, NTFS)
+		# or a transient card error, and mkfs would wipe every ROM and save on the card. Leave it alone and report it;
+		# the user can fix it from a PC or reformat it on purpose.
 		if [ "$created" = 0 ] && command -v fsck.fat >/dev/null 2>&1; then
 			fsck.fat -a "$part" >/run/galla/fsck.log 2>&1
 			mount_roms && repaired=1
 		fi
 		if [ "$repaired" = 0 ]; then
-			if [ "$created" = 0 ] && ! mkfs.vfat -F 32 -n ROMS "$part" >/run/galla/mkfs.log 2>&1; then
-				status "error: ROMS will not mount"
-				return 0
-			fi
-			mount_roms || { status "error: ROMS will not mount"; return 0; }
-			created=1
+			echo "galla-roms: ROMS ($part) will not mount; left untouched (see mount.log, fsck.log)" > /dev/kmsg 2>/dev/null
+			status "error: ROMS will not mount"
+			return 0
 		fi
 	fi
 
