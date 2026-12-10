@@ -2,7 +2,7 @@
  * galla-gamemenu: the in-game side menu.
  *
  * While RetroArch runs, a quick tap of the pad's Menu button (BTN_MODE) pauses the game and shows a menu on the
- * left edge of the screen: Resume / Restart / Quit. D-pad Up/Down moves, A (or Start) picks, B (or Menu again) resumes.
+ * left edge of the screen: Resume / Restart / Shader / Quit. D-pad Up/Down moves, A (or Start) picks, B (or Menu again) resumes.
  * Holding Menu together with another button is untouched: those are RetroArch's hotkeys (Menu+Start exit, ...).
  *
  * How it works. RetroArch here is built without networking, so its only remote control is the command FIFO
@@ -50,7 +50,7 @@
 #define CMD_DRAIN_MS 350  /* never let a slow/frozen core stall the input daemon for seconds */
 #define OVERLAY_DIR "/run/galla/gamemenu"
 
-enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
+enum { IT_RESUME, IT_RESTART, IT_SHADER, IT_QUIT, NITEMS };
 /* The overlay ring is exactly: 0 = hidden, then one screen per item in selection order (Resume, Restart, Quit).
  * RetroArch can only step FORWARD through it (OVERLAY_NEXT) and wraps at the end, so g.shown must model that ring
  * exactly. Every screen in the ring is crossed when moving "backwards"; extra screens (slide-out frames) used to sit
@@ -60,6 +60,7 @@ enum { IT_RESUME, IT_RESTART, IT_QUIT, NITEMS };
 static const struct { const char *file, *label; } ITEMS[NITEMS] = {
 	[IT_RESUME]  = { "resume",  "Resume" },
 	[IT_RESTART] = { "restart", "Restart" },
+	[IT_SHADER]  = { "shader",  "Shader" },
 	[IT_QUIT]    = { "quit",    "Quit" },
 };
 
@@ -653,6 +654,11 @@ static void menu_pick(void)
 		if (ra_send("RESET\n")) break;
 		usleep(250000);
 		menu_close();
+		break;
+	case IT_SHADER:
+		/* Toggle the game's shader (LCD grid <-> off). The menu stays up so the change is visible behind it.
+		 * RetroArch cycles the presets in /usr/share/galla/shaders; there are exactly two (lcd-grid, none). */
+		ra_send("SHADER_NEXT\n");
 		break;
 	case IT_QUIT:
 		g.open = 0;
