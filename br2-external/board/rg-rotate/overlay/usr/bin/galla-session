@@ -222,6 +222,18 @@ SHEOF
 				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# NES / Famicom / FDS (FCEUmm, plus Nestopia and QuickNES when installed). All three already run at full speed on
+			# this CPU, so the profile just makes sure nothing optional is switched on that costs frames: no NTSC filter pass,
+			# no overclocking, no sprite-limit removal, low-cost sound. One file serves the three cores (each reads only its own
+			# prefixed keys); edit it from a PC, e.g. fceumm_nospritelimit = "enabled" to remove sprite flicker.
+			fceumm_libretro.so|nestopia_libretro.so|quicknes_libretro.so)
+				sopt=/mnt/ROMS/galla/nes-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'fceumm_ntsc_filter = "disabled"' 'fceumm_overclocking = "disabled"' \
+					'fceumm_nospritelimit = "disabled"' 'fceumm_sndquality = "Low"' 'fceumm_sndlowpass = "disabled"' \
+					'nestopia_blargg_ntsc_filter = "disabled"' 'nestopia_overclock = "1x"' 'nestopia_nospritelimit = "disabled"' \
+					'quicknes_no_sprite_limit = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 			# PlayStation (PCSX ReARMed) profile. The ari64 dynarec (drc) is what makes this core fast, so it is written out
 			# explicitly; the rest are the cheap choices on a small CPU:
 			#  - gpu_thread_rendering async: the software GPU renders on a second core instead of stealing time from the CPU
