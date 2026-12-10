@@ -321,6 +321,15 @@ SHEOF
 					'quicknes_no_sprite_limit = "disabled"' >"$sopt" 2>/dev/null
 				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
 				;;
+			# Neo Geo AES / MVS (Geolith, .neo files). Full speed here already, so the profile only picks the hardware: MVS,
+			# which uses neogeo.zip (the BIOS most people have). Use geolith_system_type = "aes" (needs aes.zip) or "uni"
+			# (Universe BIOS, in neogeo.zip) from a PC. Neo Geo CD games (.cue / .chd) work by setting this core on them in the
+			# options menu; they need neocd.zip / neocdz.zip in ROMS:/bios. Delete the file to get these defaults back.
+			geolith_libretro.so)
+				sopt=/mnt/ROMS/galla/neogeo-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'geolith_system_type = "mvs"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
 			# PlayStation (PCSX ReARMed) profile. The ari64 dynarec (drc) is what makes this core fast, so it is written out
 			# explicitly; the rest are the cheap choices on a small CPU:
 			#  - gpu_thread_rendering async: the software GPU renders on a second core instead of stealing time from the CPU
