@@ -217,6 +217,12 @@ GMEOF
 		# preset stay set so the in-game menu's Shader item still cycles from the right place, and RetroArch turns the shader
 		# on by itself when a preset is loaded.
 		shon=true; [ "$shader" = none ] && shon=false
+		# The Settings choice is global: it must apply to every game that is launched. RetroArch would otherwise load a
+		# shader preset saved for a core, a game or a folder (menu > Shaders > Save ... Preset) on top of it, and a per-core
+		# override config (config/<core>/<core>.cfg) can set the shader keys too, so one saved preset would silently beat
+		# whatever is picked in Settings. Turn both auto-loaders off; the in-game menu's Shader item still cycles as before.
+		cfg_set auto_shaders_enable false
+		cfg_set auto_overrides_enable false
 		cat >>"$cfg" <<SHEOF
 video_shader_enable = "$shon"
 video_shader_dir = "$shdir"
