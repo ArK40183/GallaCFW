@@ -174,14 +174,27 @@ GMEOF
 		# Show FPS from Settings > General (ROMS:/galla/showfps = 1): RetroArch's on-screen frame counter.
 		showfps=""; [ -f /mnt/ROMS/galla/showfps ] && read -r showfps < /mnt/ROMS/galla/showfps
 		[ "$showfps" = 1 ] && echo 'fps_show = "true"' >>"$cfg"
-		# Shader from Settings > Customisation (ROMS:/galla/shader = lcd-grid | dmg | none). The preset is always loaded (none is a
-		# plain pass-through) so the in-game menu's Shader item can cycle through them with RetroArch's SHADER_NEXT.
+		# Shader from Settings > Customisation (ROMS:/galla/shader = a shader name, "none" = pass-through). Every shader found in
+		# /usr/share/galla/shaders (built in) and ROMS:/galla/shaders (the SD card, wins on a name clash) is gathered into
+		# /run/galla/shaders, which is also what the in-game menu's Shader item cycles through (RetroArch's SHADER_NEXT).
+		# A bare .glsl with no .glslp next to it gets a single-pass preset generated, so dropping in a .glsl is enough.
+		shdir=/run/galla/shaders
+		rm -rf "$shdir"; mkdir -p "$shdir"
+		for d in /usr/share/galla/shaders /mnt/ROMS/galla/shaders; do
+			[ -d "$d" ] && cp -R "$d"/. "$shdir"/ 2>/dev/null
+		done
+		for f in "$shdir"/*.glsl; do
+			[ -f "$f" ] || continue
+			b="${f##*/}"; b="${b%.glsl}"
+			[ -e "$shdir/$b.glslp" ] || printf 'shaders = 1\nshader0 = %s.glsl\nfilter_linear0 = false\nscale_type0 = viewport\n' "$b" >"$shdir/$b.glslp"
+		done
 		shader=none; [ -f /mnt/ROMS/galla/shader ] && read -r shader < /mnt/ROMS/galla/shader
-		case "$shader" in lcd-grid|dmg) ;; *) shader=none ;; esac
+		case "$shader" in ''|.*|*[!A-Za-z0-9._-]*) shader=none ;; esac
+		[ -f "$shdir/$shader.glslp" ] || shader=none
 		cat >>"$cfg" <<SHEOF
 video_shader_enable = "true"
-video_shader_dir = "/usr/share/galla/shaders"
-video_shader = "/usr/share/galla/shaders/$shader.glslp"
+video_shader_dir = "$shdir"
+video_shader = "$shdir/$shader.glslp"
 SHEOF
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
