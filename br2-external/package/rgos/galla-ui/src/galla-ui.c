@@ -1522,31 +1522,107 @@ static void logo_toggle(void)
 
 static void sort_step(int dir);
 
-/* Game shader: "none", "lcd-grid" or "dmg" in ROMS:/galla/shader (galla-session loads the matching RetroArch preset) */
-#define SHADER_FILE GALLA_DIR "/shader"
-enum { SHADER_NONE, SHADER_LCD, SHADER_DMG, NSHADER };
-static const char *const SHADER_ID[NSHADER] = { "none", "lcd-grid", "dmg" };
-static const char *const SHADER_NAME[NSHADER] = { "Off", "LCD grid", "DMG (Game Boy)" };
-static int shader_cur = -1;                           /* -1 = not loaded yet */
+/* Game shader: the name of a shader in ROMS:/galla/shader ("none" = off). The list is every shader found in the built-in
+ * folder and in ROMS:/galla/shaders on the card, so dropping a .glsl or .glslp there adds it. galla-session loads it. */
+#define SHADER_FILE      GALLA_DIR "/shader"
+#define SHADER_DIR_BUILT "/usr/share/galla/shaders"
+#define SHADER_DIR_USER  GALLA_DIR "/shaders"
+#define MAXSHADER 64
+typedef struct { char id[48], name[40]; } Shader;
+static Shader shaders[MAXSHADER];
+static int nshaders, shader_cur = -1;                 /* shader_cur: -1 = not scanned yet */
+
+static int shader_id_ok(const char *s)
+{
+	if (!*s || *s == '.') return 0;
+	for (; *s; s++)
+		if (!isalnum((unsigned char)*s) && *s != '-' && *s != '_' && *s != '.') return 0;
+	return 1;
+}
+
+/* Menu name: "// galla-name: Pretty Name" near the top of <id>.glsl (the card's copy first), else the file name. */
+static void shader_name(Shader *sh)
+{
+	static const char *const dirs[2] = { SHADER_DIR_USER, SHADER_DIR_BUILT };
+	char path[PATH_MAX], buf[600], *p, *e;
+	int d;
+	for (d = 0; d < 2; d++) {
+		snprintf(path, sizeof(path), "%s/%s.glsl", dirs[d], sh->id);
+		if (read_file(path, buf, sizeof(buf)) || !(p = strstr(buf, "galla-name:"))) continue;
+		p += 11;
+		while (*p == ' ' || *p == '\t') p++;
+		if ((e = strpbrk(p, "\r\n"))) *e = 0;
+		for (e = p + strlen(p); e > p && (e[-1] == ' ' || e[-1] == '\t'); ) *--e = 0;
+		if (*p) { snprintf(sh->name, sizeof(sh->name), "%s", p); return; }
+	}
+	if (!strcmp(sh->id, "none")) { snprintf(sh->name, sizeof(sh->name), "Off"); return; }
+	snprintf(sh->name, sizeof(sh->name), "%s", sh->id);
+	for (p = sh->name; *p; p++) if (*p == '-' || *p == '_') *p = ' ';
+	sh->name[0] = toupper((unsigned char)sh->name[0]);
+}
+
+static int cmp_shader(const void *a, const void *b)
+{
+	const Shader *x = a, *y = b;
+	int xn = !strcmp(x->id, "none"), yn = !strcmp(y->id, "none");
+	if (xn != yn) return yn - xn;                      /* Off first */
+	return strcasecmp(x->name, y->name);
+}
+
+static void shader_scan(void)
+{
+	static const char *const dirs[2] = { SHADER_DIR_BUILT, SHADER_DIR_USER };
+	char id[48];
+	int d, i;
+	nshaders = 0;
+	for (d = 0; d < 2; d++) {
+		DIR *dir = opendir(dirs[d]);
+		struct dirent *de;
+		if (!dir) continue;
+		while ((de = readdir(dir)) && nshaders < MAXSHADER) {
+			size_t n = strlen(de->d_name);
+			if (n > 6 && !strcasecmp(de->d_name + n - 6, ".glslp")) n -= 6;
+			else if (n > 5 && !strcasecmp(de->d_name + n - 5, ".glsl")) n -= 5;
+			else continue;
+			if (n >= sizeof(id)) continue;
+			memcpy(id, de->d_name, n); id[n] = 0;
+			if (!shader_id_ok(id)) continue;
+			for (i = 0; i < nshaders; i++) if (!strcmp(shaders[i].id, id)) break;
+			if (i < nshaders) continue;                /* .glsl and .glslp of one shader, or card copy of a built-in */
+			snprintf(shaders[nshaders].id, sizeof(shaders[0].id), "%s", id);
+			nshaders++;
+		}
+		closedir(dir);
+	}
+	for (i = 0; i < nshaders; i++) if (!strcmp(shaders[i].id, "none")) break;
+	if (i == nshaders && nshaders < MAXSHADER) snprintf(shaders[nshaders++].id, sizeof(shaders[0].id), "none");
+	for (i = 0; i < nshaders; i++) shader_name(&shaders[i]);
+	qsort(shaders, nshaders, sizeof(Shader), cmp_shader);
+}
 
 static int shader_get(void)
 {
 	if (shader_cur < 0) {
-		char v[32];
+		char v[64];
 		int i;
-		shader_cur = SHADER_NONE;
-		if (!read_file(SHADER_FILE, v, sizeof(v)))
-			for (i = 1; i < NSHADER; i++)
-				if (!strncmp(v, SHADER_ID[i], strlen(SHADER_ID[i]))) shader_cur = i;
+		shader_scan();
+		shader_cur = 0;                                /* Off */
+		if (!read_file(SHADER_FILE, v, sizeof(v))) {
+			v[strcspn(v, "\r\n")] = 0;
+			for (i = 0; i < nshaders; i++)
+				if (!strcmp(v, shaders[i].id)) shader_cur = i;
+		}
 	}
 	return shader_cur;
 }
 
+static const char *shader_label(void) { return shaders[shader_get()].name; }
+
 static void shader_step(int dir)
 {
 	FILE *f;
-	shader_cur = (shader_get() + (dir < 0 ? NSHADER - 1 : 1)) % NSHADER;
-	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", SHADER_ID[shader_cur]); fclose(f); }
+	shader_cur = (shader_get() + (dir < 0 ? nshaders - 1 : 1)) % nshaders;
+	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", shaders[shader_cur].id); fclose(f); }
 }
 
 /* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort, 5 shader */
@@ -2584,7 +2660,7 @@ static void build(void)
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
 			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
-			add_item("Shader", SHADER_NAME[shader_get()], 5);
+			add_item("Shader", shader_label(), 5);
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
 		} else if (ctx == 2) {                       /* Connectivity */
 			int on = strcmp(wst, "off") && strcmp(wst, "nodev"), conn = !strcmp(wst, "connected");
