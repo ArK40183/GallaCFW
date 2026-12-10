@@ -28,8 +28,9 @@ int SDL_SetRenderDrawBlendMode(SDL_Renderer *r, int m) { (void)r;(void)m; return
 
 SDL_Surface *SDL_CreateRGBSurfaceWithFormat(Uint32 fl, int w, int h, int d, Uint32 fmt)
 {
-	(void)fl;(void)d;(void)fmt;
+	(void)fl;(void)d;
 	SDL_Surface *s = calloc(1, sizeof(*s));
+	s->fmt_store.format = fmt; s->format = &s->fmt_store;
 	s->w = w; s->h = h; s->pitch = w * 4; s->pixels = calloc(w * h, 4);
 	return s;
 }
@@ -138,4 +139,13 @@ void mock_dump(const char *path)
 	for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) fwrite(fb + ((y / k) * LW_ + x / k) * 3, 1, 3, f);
 	fclose(f);
 	(void)intscale;
+}
+
+void mock_copy_to_surface(SDL_Surface *s)
+{
+	for (int y = 0; y < LH_ && y < s->h; y++)
+		for (int x = 0; x < LW_ && x < s->w; x++) {
+			const Uint8 *p = fb + (y * LW_ + x) * 3;
+			((Uint32 *)((Uint8 *)s->pixels + y * s->pitch))[x] = p[0] | (p[1] << 8) | (p[2] << 16) | 0xff000000u;
+		}
 }

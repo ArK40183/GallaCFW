@@ -19,6 +19,9 @@ DB_AWK='BEGIN {
 	for (k = 1; k < 40; k += 2) { s = s + t / k; t = t * z2 }
 	printf "%.1f", 20 * (2 * s + e * 0.693147181) / 2.302585093
 }'
+# cfg_set <key> <value>: set a key in this launch's $cfg. RetroArch keeps the FIRST occurrence of a key, so an earlier line
+# (from the base file) would win over an appended one: drop it first, then append.
+cfg_set() { sed -i "/^$1[ =]/d" "$cfg"; printf '%s = "%s"\n' "$1" "$2" >>"$cfg"; }
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n -5 true 2>/dev/null && NICE="nice -n -5"
 
 # Game-time performance: pin the CPU to its top clock while a game runs, remembering the old governors so the
@@ -91,6 +94,7 @@ gpu_fault() {
 }
 
 
+repjob=""
 while :; do
 	rm -f /run/galla/launch
 	/usr/bin/galla-ui
@@ -98,6 +102,8 @@ while :; do
 
 	if [ -s /run/galla/launch ]; then
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
+		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
+		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
 		if [ "$sys" = "app" ]; then
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue
@@ -137,11 +143,14 @@ while :; do
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
 				/run/galla/input.cfg /etc/galla/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
 		fi
-		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. If the
-		# render fails there is simply no overlay, and galla-gamemenu then never opens a menu it could not show.
-		rm -rf /run/galla/gamemenu
+		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. The render is
+		# skipped when the screens in /run/galla/gamemenu are already for this game and colour scheme (relaunching a game is
+		# instant); if it fails there is simply no overlay (the renderer removes the old cfg first), and galla-gamemenu then
+		# never opens a menu it could not show. ROMS:/galla/menu-anim = 0 turns the slide/glide animation off.
 		gtitle="${rom##*/}"; gtitle="${gtitle%.*}"
 		if [ "$sys" = "retroarch" ]; then
+			# no side-menu overlay for this run: drop the cfg so galla-gamemenu does not drive an overlay that was never loaded
+			rm -f /run/galla/gamemenu/gamemenu.cfg /run/galla/gamemenu/.key
 			# RetroArch's own menu is the UI here: no side-menu overlay, and the entries the game config hides are shown
 			sed -i -e 's/^menu_show_load_core = .*/menu_show_load_core = "true"/' \
 				-e 's/^menu_show_configurations = .*/menu_show_configurations = "true"/' "$cfg"
@@ -202,6 +211,113 @@ video_shader_enable = "$shon"
 video_shader_dir = "$shdir"
 video_shader = "$shdir/$shader.glslp"
 SHEOF
+		# Sega Saturn (Yabause) profile. The core is a software renderer with an SH2 interpreter (it has no dynarec on
+		# aarch64), so it is the most CPU-bound system here and its frame time swings a lot between scenes.
+		#  - audio_latency 128 ms: a deeper buffer rides out slow frames without crackle (64 ms is RetroArch's default)
+		#  - frameskip on: when a frame runs late the core skips drawing the next one instead of slowing the game down
+		#  - 4 render threads (the core's default, written out so it is easy to change)
+		# The core options live in ROMS:/galla/saturn-core-options.cfg, created once and never overwritten, so edit it
+		# from a PC (e.g. yabause_frameskip = "disabled", yabause_numthreads = "2"). Delete it to get these defaults back.
+		case "${core##*/}" in
+			yabause_libretro.so)
+				cfg_set audio_latency 128
+				sopt=/mnt/ROMS/galla/saturn-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'yabause_frameskip = "enabled"' 'yabause_numthreads = "4"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# Mega Drive / Master System / Game Gear / SG-1000 / Sega CD (Genesis Plus GX). Full speed here already; the profile
+			# keeps the optional costs off (NTSC/LCD filters, sprite-limit removal, overclock, audio low-pass) and picks the
+			# cheapest YM2612 model. Edit from a PC for accuracy, e.g. genesis_plus_gx_ym2612 = "nuked (ym2612)".
+			genesis_plus_gx_libretro.so)
+				sopt=/mnt/ROMS/galla/genesis-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'genesis_plus_gx_blargg_ntsc_filter = "disabled"' 'genesis_plus_gx_lcd_filter = "disabled"' \
+					'genesis_plus_gx_no_sprite_limit = "disabled"' 'genesis_plus_gx_overclock = "100%"' \
+					'genesis_plus_gx_audio_filter = "disabled"' 'genesis_plus_gx_ym2612 = "mame (ym2612)"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# Super Nintendo (Snes9x): no overclocking, no sprite-flicker or hi-res blending passes, no NTSC filter, cheaper
+			# (linear) sound interpolation than the stock gaussian. Set snes9x_audio_interpolation = "gaussian" for the
+			# hardware-accurate sound, or snes9x_overclock_cycles = "compatible" for fewer slowdowns in laggy games.
+			snes9x_libretro.so)
+				sopt=/mnt/ROMS/galla/snes-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'snes9x_overclock_cycles = "disabled"' 'snes9x_overclock_superfx = "100%"' \
+					'snes9x_reduce_sprite_flicker = "disabled"' 'snes9x_hires_blend = "disabled"' 'snes9x_blargg = "disabled"' \
+					'snes9x_audio_interpolation = "linear"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# PC Engine / PC Engine CD (Beetle PCE Fast): no sprite-limit removal, no overclock, normal CD speed.
+			mednafen_pce_fast_libretro.so)
+				sopt=/mnt/ROMS/galla/pce-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'pce_fast_nospritelimit = "disabled"' 'pce_fast_ocmultiplier = "1"' \
+					'pce_fast_cdspeed = "1"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# Game Boy / Game Boy Color / Game Boy Advance (Gambatte, mGBA, plus gpSP and VBA Next when installed). Same idea as
+			# the NES profile: all of these run at full speed here, so the file only guarantees nothing optional costs frames
+			# (no frame blending, no colour-correction pass, no frameskip, no Super Game Boy borders, no audio low-pass) and
+			# turns on mGBA's idle-loop skipping, which is a real speed-up on GBA. One file for all four cores (each reads only
+			# its own prefixed keys); edit it from a PC, e.g. mgba_interframe_blending = "mix" to cure LCD flicker in some games.
+			gambatte_libretro.so|mgba_libretro.so|gpsp_libretro.so|vba_next_libretro.so)
+				sopt=/mnt/ROMS/galla/gb-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'gambatte_mix_frames = "disabled"' 'gambatte_gbc_color_correction = "disabled"' \
+					'mgba_idle_optimization = "Remove Known"' 'mgba_frameskip = "0"' 'mgba_interframe_blending = "OFF"' \
+					'mgba_color_correction = "OFF"' 'mgba_sgb_borders = "OFF"' 'mgba_audio_low_pass_filter = "disabled"' \
+					'gpsp_frameskip = "disabled"' 'gpsp_color_correction = "disabled"' 'gpsp_frame_mixing = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# NES / Famicom / FDS (FCEUmm, plus Nestopia and QuickNES when installed). All three already run at full speed on
+			# this CPU, so the profile just makes sure nothing optional is switched on that costs frames: no NTSC filter pass,
+			# no overclocking, no sprite-limit removal, low-cost sound. One file serves the three cores (each reads only its own
+			# prefixed keys); edit it from a PC, e.g. fceumm_nospritelimit = "enabled" to remove sprite flicker.
+			fceumm_libretro.so|nestopia_libretro.so|quicknes_libretro.so)
+				sopt=/mnt/ROMS/galla/nes-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'fceumm_ntsc_filter = "disabled"' 'fceumm_overclocking = "disabled"' \
+					'fceumm_nospritelimit = "disabled"' 'fceumm_sndquality = "Low"' 'fceumm_sndlowpass = "disabled"' \
+					'nestopia_blargg_ntsc_filter = "disabled"' 'nestopia_overclock = "1x"' 'nestopia_nospritelimit = "disabled"' \
+					'quicknes_no_sprite_limit = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# PlayStation (PCSX ReARMed) profile. The ari64 dynarec (drc) is what makes this core fast, so it is written out
+			# explicitly; the rest are the cheap choices on a small CPU:
+			#  - gpu_thread_rendering async: the software GPU renders on a second core instead of stealing time from the CPU
+			#    emulation (set it to "disabled" if a game shows missing polygons or flicker)
+			#  - spu_interpolation simple: the cheapest sound interpolation (gaussian is the stock default)
+			#  - neon_enhancement off: the "enhanced resolution" mode costs a lot and is not worth it on a handheld screen
+			#  - frameskip off: audio stays in sync because the dynarec keeps full speed; use "auto" from a PC if a game drops frames
+			# Options live in ROMS:/galla/psx-core-options.cfg, created once and never overwritten (delete it to get these
+			# defaults back). Existing key names the core does not know are simply ignored.
+			pcsx_rearmed_libretro.so)
+				sopt=/mnt/ROMS/galla/psx-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'pcsx_rearmed_drc = "enabled"' 'pcsx_rearmed_gpu_thread_rendering = "async"' \
+					'pcsx_rearmed_spu_interpolation = "simple"' 'pcsx_rearmed_neon_enhancement_enable = "disabled"' \
+					'pcsx_rearmed_frameskip_type = "disabled"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			# The two other PlayStation cores (installed from Applications > Core Installer) get the same kind of profile, in
+			# their own files so switching cores in the launcher does not mix their option names. Both are forced to their
+			# SOFTWARE renderer at native resolution: the hardware renderers need GLES 3.x features the Mali path may not have,
+			# and at 1x they are not faster on this class of GPU anyway.
+			#  SwanStation: dynarec ("Recompiler"), rendering on its own thread, CD reads on a thread, native resolution,
+			#   PGXP (geometry correction) and MSAA off. Not written: texture filtering/upscaling, which are the expensive parts.
+			swanstation_libretro.so)
+				sopt=/mnt/ROMS/galla/swanstation-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'swanstation_CPU_ExecutionMode = "Recompiler"' 'swanstation_GPU_Renderer = "Software"' \
+					'swanstation_GPU_UseThread = "true"' 'swanstation_GPU_ResolutionScale = "1"' 'swanstation_GPU_PGXPEnable = "false"' \
+					'swanstation_GPU_MSAA = "1"' 'swanstation_GPU_TextureFilter = "Nearest"' 'swanstation_CDROM_ReadThread = "true"' \
+					'swanstation_Display_ShowFPS = "false"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+			#  Beetle PSX: software renderer at native resolution, dynarec when the build has one (ignored otherwise), no PGXP,
+			#   no dithering pass, asynchronous CD reads. Beetle is the most accurate and slowest of the three: if a game
+			#   runs below full speed, use PCSX ReARMed or SwanStation instead.
+			mednafen_psx_libretro.so)
+				sopt=/mnt/ROMS/galla/beetle-psx-core-options.cfg
+				[ -f "$sopt" ] || printf '%s\n' 'beetle_psx_renderer = "software"' 'beetle_psx_cpu_dynarec = "execute"' \
+					'beetle_psx_internal_resolution = "1x(native)"' 'beetle_psx_pgxp_mode = "disabled"' 'beetle_psx_dither_mode = "disabled"' \
+					'beetle_psx_filter = "nearest"' 'beetle_psx_cd_access_method = "async"' >"$sopt" 2>/dev/null
+				[ -f "$sopt" ] && cfg_set core_options_path "$sopt"
+				;;
+		esac
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
 		rm -f /run/galla/ra.cmd; mkfifo /run/galla/ra.cmd
@@ -219,7 +335,10 @@ SHEOF
 		# Live debug: snapshot state to the card every 4 s for ~90 s, so a hung game (grey screen, forced power-off)
 		# still leaves ROMS:/galla/live-debug.log behind. Ends by itself, and is killed when the game exits normally.
 		: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
-		( n=0; while [ $n -lt 15 ]; do
+		# Only the first ~20 s by default (that is where a hung GPU path shows up) so the card is not being written and
+		# sync'ed while the game plays; touch ROMS:/galla/debug to keep it going for ~60 s.
+		dbgn=5; [ -f /mnt/ROMS/galla/debug ] && dbgn=15
+		( n=0; while [ $n -lt $dbgn ]; do
 			sleep 4; n=$((n + 1))
 			{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
 			  echo "-- retroarch.log (last 12)"; tail -n 12 /run/galla/retroarch.log 2>/dev/null
@@ -278,7 +397,7 @@ SHEOF
 				*) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;;
 			esac
 			dbase="$(dmesg 2>/dev/null | wc -l)"
-			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache XDG_RUNTIME_DIR=/run/galla \
+			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M XDG_RUNTIME_DIR=/run/galla \
 				$NICE retroarch -v --config "$cfg" $extra "$@" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
 			verdict=hung; i=0; limit=60                                  # ~15 s for video to come up ...
@@ -305,8 +424,10 @@ SHEOF
 			fi
 			# A GPU that probes but cannot run jobs (no clock, no power, no IRQ) reports a renderer and then never presents a
 			# frame: the screen stays grey. Give it a few seconds to fault before trusting it.
+			# (A path that already rendered and passed this check earlier in this boot is remembered in mesa.pick, so the
+			# settle wait is skipped for it: that is 4 s off every launch after the first. Faults are still looked for.)
 			if [ "$verdict" = ok ] && [ "$t" != software ] && [ "$t" != user ]; then
-				sleep 4
+				[ "$pick" = "$t" ] || sleep 4
 				faults="$(gpu_fault "$dbase")"
 				if [ -n "$faults" ]; then verdict=gpufault; echo "$faults" >>/run/galla/ladder.log
 				elif ! kill -0 "$ra" 2>/dev/null; then verdict=exited; fi
@@ -337,9 +458,11 @@ SHEOF
 		perf_off
 		rm -f /run/galla/ra.cmd /run/galla/ra.vol
 		# Keep the renderer / audio / fps lines where a PC can read them.
-		{ perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
+		# Written in the background so the launcher is back on screen at once; the next launch waits for it (see above).
+		( { perf_report; echo "== GPU auto-pick"; cat /run/galla/ladder.log 2>/dev/null; cat /run/galla/gpu /run/galla/audio.log /run/galla/serialpad.log /run/galla/volkeys.log /run/galla/input.log /run/galla/input.cfg 2>/dev/null; grep -i -E "\[GL\]|\[EGL\]|\[KMS\]|\[ALSA\]|joypad|udev|sdl|audio|renderer|vendor|fps|error|fail" \
 			/run/galla/retroarch.log | head -60; } >/mnt/ROMS/galla/retroarch-last.log 2>/dev/null
-		dump_dmesg last
+		dump_dmesg last ) &
+		repjob=$!
 	elif [ "$rc" != 0 ]; then
 		sleep 3
 	fi

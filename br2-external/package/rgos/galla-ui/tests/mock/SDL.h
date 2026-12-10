@@ -11,7 +11,7 @@ typedef uint8_t Uint8; typedef uint32_t Uint32;
 typedef struct { int x, y, w, h; } SDL_Rect;
 typedef struct { Uint8 r, g, b, a; } SDL_Color;
 typedef struct { Uint32 format; } SDL_PixelFormat;
-typedef struct SDL_Surface { int w, h, pitch; void *pixels; } SDL_Surface;
+typedef struct SDL_Surface { int w, h, pitch; void *pixels; SDL_PixelFormat *format; SDL_PixelFormat fmt_store; } SDL_Surface;
 typedef struct SDL_Texture { int w, h; Uint8 *rgba; Uint8 cr, cg, cb, ca; } SDL_Texture;
 typedef struct SDL_Window { int dummy; } SDL_Window;
 typedef struct SDL_Renderer { int dummy; } SDL_Renderer;
@@ -41,6 +41,7 @@ typedef struct { Uint32 type; } SDL_Event;
 extern int mock_out_w, mock_out_h;
 extern Uint32 mock_ticks;
 void mock_dump(const char *path);
+void mock_copy_to_surface(SDL_Surface *s);   /* rendered frame -> 32-bit surface (for testing the framebuffer path) */
 
 int SDL_Init(Uint32 f); void SDL_Quit(void); const char *SDL_GetError(void);
 SDL_Window *SDL_CreateWindow(const char *t, int x, int y, int w, int h, Uint32 f);

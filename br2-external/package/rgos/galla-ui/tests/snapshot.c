@@ -22,7 +22,7 @@ static void settle(int frames)
 
 static void snap(const char *name, int frames)
 {
-	sel_plays = is_game_list() && nitems ? plays_for(games[items[sel].ref].path) : 0;
+	sel_plays = is_game_list() && nitems && items[sel].ref >= 0 ? plays_for(games[items[sel].ref].path) : 0;   /* same guard as main() */
 	char p[512];
 	settle(frames);
 	snprintf(p, sizeof(p), "%s/%s.ppm", OUT, name);

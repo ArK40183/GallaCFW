@@ -6,6 +6,9 @@ GALLA_CORE_FAKE08_SITE_METHOD = git
 # source archive or the Libretro target cannot build (missing eris.o).
 GALLA_CORE_FAKE08_GIT_SUBMODULES = YES
 GALLA_CORE_FAKE08_LICENSE = MIT
+# The core is CPU-bound (a Lua VM plus a software rasteriser). The libretro makefile's own flags are lost because CFLAGS is
+# passed on the make command line, so ask for -O3 here; it comes last so it wins over Buildroot's -O2.
+GALLA_CORE_FAKE08_OPT = -O3 -fno-plt
 GALLA_CORE_FAKE08_LICENSE_FILES = LICENSE.MD
 
 define GALLA_CORE_FAKE08_BUILD_CMDS
@@ -14,7 +17,7 @@ define GALLA_CORE_FAKE08_BUILD_CMDS
 		exit 1; \
 	}
 	$(TARGET_MAKE_ENV) \
-		CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" LDFLAGS="$(TARGET_LDFLAGS)" \
+		CFLAGS="$(TARGET_CFLAGS) $(GALLA_CORE_FAKE08_OPT)" CXXFLAGS="$(TARGET_CXXFLAGS) $(GALLA_CORE_FAKE08_OPT)" LDFLAGS="$(TARGET_LDFLAGS)" \
 		$(MAKE) -C $(@D)/platform/libretro platform=unix CC="$(TARGET_CC)" CXX="$(TARGET_CXX)"
 endef
 
