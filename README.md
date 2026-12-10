@@ -70,6 +70,16 @@ The Core choice in the options menu lists every core named in `cores.conf`, what
 Core source revisions are pinned in each `galla-core-*.mk`; bump the revision there to update a core. Yabause is software-rendered and Saturn performance varies substantially by game and device. PICO-8 cartridges go in `ROMS:/roms/pico8/` (or any folder named `pico8`); FAKE-08 supports `.p8` and cartridge `.png` files. FAKE-08 is a compatibility implementation, not the official PICO-8 runtime.
 Nintendo 64 uses Mupen64Plus-Next (GLideN64, GLES build, aarch64 dynarec); performance varies by game. The pad has no analog sticks, so for N64 cores the D-pad also drives the left stick; the C buttons default to the right stick and can be remapped in RetroArch's Quick Menu > Controls. Core options are written once to `ROMS:/galla/n64-core-options.cfg` (edit from a PC; delete to restore the defaults). ParaLLEl N64 is offered in the Core Installer as an alternative; it must be a GLES (or GL-free) aarch64 build to load.
 
+### Keeping the kernel Image small
+
+The whole OS is an initramfs inside the kernel `Image`, and U-Boot loads that entire `Image` into RAM, so every core baked into it makes the `Image` bigger. To let you add as many cores as you like, only the cores listed in `br2-external/board/rg-rotate/builtin-cores.txt` (Game Boy / GBA, NES, SNES, Mega Drive family) stay inside the initramfs. **Every other core is moved out at build time** (`board/rg-rotate/offload-cores.sh`, a Buildroot finalize hook) and shipped on the `GALLA` boot partition as `/cores/`:
+
+- `scripts/make-sdcard.sh` copies them into the card image and sizes the boot partition to fit (override with `BOOT_MB`).
+- `scripts/make-update.sh` puts them in `update.tar` as `cores.tar`; the on-device updater unpacks them into `/cores` as part of the update. A card whose boot partition is too small (older images were 256 MiB) refuses the update with a "not enough room" message and keeps working. Reflash the card image once to get the bigger partition.
+- At boot `S30galla-roms` mounts the boot partition read-only at `/mnt/GALLA`; `galla-coreinst` and the launcher find cores in the initramfs, then `/mnt/GALLA/cores`, then `ROMS:/galla/cores`.
+
+So adding a core needs no extra step: add its package and `cores.conf` line as described above and it lands on the boot partition automatically. List it in `builtin-cores.txt` only if it must work without the boot partition. After removing a core package, delete `out/images/cores/` so the stale file is not shipped. `make-sdcard.sh` prints the `Image` size on every build.
+
 ### Core Installer
 
 Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/overlay/etc/galla/cores.conf`, plus the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
