@@ -19,8 +19,17 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp "$KERNEL" "$tmp/Image"
 cp "$DTBFILE" "$tmp/$DTB"
 echo "$VERSION" > "$tmp/VERSION"
-(cd "$tmp" && sha256sum Image "$DTB" VERSION > SHA256SUMS)
+members="Image $DTB VERSION"
+
+# Libretro cores that offload-cores.sh moved out of the initramfs: shipped as a flat cores.tar,
+# which the on-device updater unpacks into /cores on the GALLA partition.
+CORES="$IMAGES/cores"
+if ls "$CORES"/*_libretro.so >/dev/null 2>&1; then
+	(cd "$CORES" && tar --format=ustar --owner=0 --group=0 --numeric-owner -cf "$tmp/cores.tar" *_libretro.so)
+	members="$members cores.tar"
+fi
+(cd "$tmp" && sha256sum $members > SHA256SUMS)
 
 # plain ustar, root-owned, fixed member order (SHA256SUMS last)
-tar --format=ustar --owner=0 --group=0 --numeric-owner -C "$tmp" -cf "$OUT" Image "$DTB" VERSION SHA256SUMS
+tar --format=ustar --owner=0 --group=0 --numeric-owner -C "$tmp" -cf "$OUT" $members SHA256SUMS
 echo "Created $OUT ($VERSION, $(du -h "$OUT" | cut -f1))"
