@@ -68,7 +68,7 @@ To add a system: copy a `galla-core-*` directory, source its `Config.in` from `g
 
 The Core choice in the options menu lists every core named in `cores.conf`, whatever the system.
 Core source revisions are pinned in each `galla-core-*.mk`; bump the revision there to update a core. Yabause is software-rendered and Saturn performance varies substantially by game and device. PICO-8 cartridges go in `ROMS:/roms/pico8/` (or any folder named `pico8`); FAKE-08 supports `.p8` and cartridge `.png` files. FAKE-08 is a compatibility implementation, not the official PICO-8 runtime.
-Nintendo 64 uses Mupen64Plus-Next (GLideN64, GLES build, aarch64 dynarec); performance varies by game. The pad has no analog sticks, so for N64 cores the D-pad also drives the left stick; the C buttons default to the right stick and can be remapped in RetroArch's Quick Menu > Controls. Core options are written once to `ROMS:/galla/n64-core-options.cfg` (edit from a PC; delete to restore the defaults). ParaLLEl N64 is offered in the Core Installer as an alternative; it must be a GLES (or GL-free) aarch64 build to load.
+Nintendo 64 uses Mupen64Plus-Next (GLideN64, GLES3 build, aarch64 dynarec); performance varies by game. The pad has no analog sticks, so for N64 cores the D-pad also drives the left stick; the C buttons default to the right stick and can be remapped in RetroArch's Quick Menu > Controls. Core options are written once to `ROMS:/galla/n64-core-options.cfg` (edit from a PC; delete to restore the defaults). ParaLLEl N64 is offered in the Core Installer as an alternative; it must be a GLES (or GL-free) aarch64 build to load.
 
 ### Keeping the kernel Image small
 
