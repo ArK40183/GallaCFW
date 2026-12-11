@@ -1,7 +1,7 @@
 #!/bin/sh
 export SDL_VIDEODRIVER=kmsdrm
 export HOME=/root
-CORES_CONF=/etc/galla/cores.conf
+CORES_CONF=/mnt/ROMS/galla/config/cores.conf
 CORE_DIR=/usr/lib/libretro
 
 # Cores: galla-coreinst (Applications > Core Installer) knows the built-in core per system, the cores installed from the card
@@ -162,7 +162,7 @@ while :; do
 		# Build this launch's config: base + gamepad binds (they depend on the device's real button numbering)
 		# + the sound card, chosen and un-muted the way RG OS does (RetroArch's "default" ALSA device stalls every frame).
 		cfg=/run/galla/retroarch.cfg
-		cp /etc/galla/retroarch.cfg "$cfg"
+		cp /mnt/ROMS/galla/config/retroarch.cfg "$cfg"
 		# RetroArch keeps the FIRST occurrence of a key in a config file (later duplicates are ignored), so appending the
 		# generated binds after the base file's default binds would change nothing: the defaults (and joypad_index 0) would
 		# always win and a pad mapped differently on the first-boot mapper would be wrong in games. Drop every base line
@@ -175,7 +175,7 @@ while :; do
 		if GALLA_STICK_FROM_DPAD=$stick /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
 			awk 'NR == FNR { if ($0 !~ /^#/ && (i = index($0, " ="))) gen[substr($0, 1, i - 1)] = 1; next }
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
-				/run/galla/input.cfg /etc/galla/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
+				/run/galla/input.cfg /mnt/ROMS/galla/config/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
 		fi
 		# In-game side menu: draw the panel for this game (title = file name) and point RetroArch's overlay at it. The render is
 		# skipped when the screens in /run/galla/gamemenu are already for this game and colour scheme (relaunching a game is

@@ -47,3 +47,9 @@ define GALLA_OFFLOAD_DOLPHIN
 		sh $(GALLA_BOARD_DIR)/offload-dolphin.sh "$(TARGET_DIR)"
 endef
 TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_DOLPHIN
+
+# RetroArch executable and emulator catalogs/config are shipped on ROMS:/galla/runtime.
+define GALLA_OFFLOAD_RUNTIME
+	BINARIES_DIR="$(BINARIES_DIR)" sh $(GALLA_BOARD_DIR)/offload-runtime.sh "$(TARGET_DIR)"
+endef
+TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_RUNTIME

@@ -59,7 +59,7 @@
 #define APP_DIR     GALLA_DIR "/apps"
 #define CORE_SD_DIR GALLA_DIR "/cores"           /* cores installed by the Core Installer (ROMS:/galla/cores) */
 #ifndef COREOPTS_CONF
-#define COREOPTS_CONF "/etc/galla/coreopts.conf" /* per-core settings catalog (Configuration > Emulators) */
+#define COREOPTS_CONF "/mnt/ROMS/galla/config/coreopts.conf" /* per-core settings catalog (Configuration > Emulators) */
 #endif
 #define COREOPT_DIR GALLA_DIR "/core-options"    /* the user's choices, one <core>.cfg per core; galla-session merges them at launch */
 #ifndef WIFI_BIN
@@ -87,7 +87,7 @@
  *   dir|name|tag|core.so|ext ext ...
  * so adding a core needs no change here. SYS_ALL is the "All Games" pseudo system. */
 #ifndef CORES_CONF
-#define CORES_CONF "/etc/galla/cores.conf"
+#define CORES_CONF "/mnt/ROMS/galla/config/cores.conf"
 #endif
 #define MAXSYS  32
 #define SYS_ALL 99

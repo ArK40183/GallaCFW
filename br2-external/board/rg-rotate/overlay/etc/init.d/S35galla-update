@@ -2,7 +2,7 @@
 # Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
-#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]  [runtime.tar]
 # dolphin.sqfs (optional) is the Triforce add-on; it replaces ROMS:/galla/dolphin.sqfs.
 # cores.tar (optional) holds all offloaded libretro cores; they replace ROMS:/galla/cores.
 # Image and DTB are replaced on the GALLA boot partition. The tar is validated first and the boot files are swapped in with
@@ -111,7 +111,7 @@ run() {
 	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
 	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
 	rm -f "$UPD/.list"
-	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs|runtime\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
 	for f in Image "$DTB" SHA256SUMS; do
 		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
 	done
@@ -137,6 +137,19 @@ run() {
 		if grep -qvxE '[A-Za-z0-9][A-Za-z0-9._-]*_libretro\.so' "$UPD/.cnames"; then fail "cores.tar has unexpected files"; fi
 		cores_b="$(wc -c < "$STAGE/cores.tar")"
 	fi
+	# optional runtime.tar: RetroArch binary plus exactly three emulator config files.
+	runtime_b=0
+	if [ -f "$STAGE/runtime.tar" ]; then
+		grep -q ' runtime\.tar$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover runtime.tar"
+		tar -tvf "$STAGE/runtime.tar" > "$UPD/.rlist" 2>/dev/null || fail "runtime.tar is not readable"
+		if grep -qv '^-' "$UPD/.rlist"; then fail "runtime.tar has non-regular entries"; fi
+		sed 's/.* //; s#^\./##' "$UPD/.rlist" > "$UPD/.rnames"
+		if grep -qvxE 'runtime/(bin/retroarch|config/(retroarch\.cfg|cores\.conf|coreopts\.conf))' "$UPD/.rnames"; then fail "runtime.tar has unexpected files"; fi
+		grep -qx 'runtime/bin/retroarch' "$UPD/.rnames" || fail "runtime.tar missing RetroArch"
+		for f in retroarch.cfg cores.conf coreopts.conf; do grep -qx "runtime/config/$f" "$UPD/.rnames" || fail "runtime.tar missing $f"; done
+		runtime_b="$(wc -c < "$STAGE/runtime.tar")"
+		rm -f "$UPD/.rlist" "$UPD/.rnames"
+	fi
 	# optional dolphin.sqfs: squashfs image, covered by SHA256SUMS
 	dolphin_b=0
 	if [ -f "$STAGE/dolphin.sqfs" ]; then
@@ -159,7 +172,7 @@ run() {
 	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
 	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
 	mkdir -p "$ROMS/galla" || fail "cannot access ROMS:/galla"
-	roms_need=$(( (cores_b + dolphin_b) / 1024 + 2048 ))
+	roms_need=$(( (cores_b + dolphin_b + runtime_b) / 1024 + 2048 ))
 	roms_have="$(df -k "$ROMS" | awk 'NR==2 {print $4}')"
 	[ -n "$roms_have" ] && [ "$roms_have" -ge "$roms_need" ] || fail "not enough room on ROMS partition (${roms_have:-?} KB free, need $roms_need KB)"
 
@@ -209,6 +222,17 @@ run() {
 	if [ -f "$ROMS/galla/dolphin.sqfs.new" ]; then
 		umount /opt/dolphin 2>/dev/null
 		mv -f "$ROMS/galla/dolphin.sqfs.new" "$ROMS/galla/dolphin.sqfs" && sync || fail "could not put new dolphin.sqfs in place"
+	fi
+
+	if [ -f "$STAGE/runtime.tar" ]; then
+		rm -rf "$ROMS/galla/runtime.new"; mkdir -p "$ROMS/galla/runtime.new"
+		tar -xf "$STAGE/runtime.tar" -C "$ROMS/galla/runtime.new" || { rm -rf "$ROMS/galla/runtime.new"; fail "could not extract runtime assets"; }
+		[ -x "$ROMS/galla/runtime.new/runtime/bin/retroarch" ] || fail "runtime RetroArch is missing or not executable"
+		for f in retroarch.cfg cores.conf coreopts.conf; do [ -s "$ROMS/galla/runtime.new/runtime/config/$f" ] || fail "runtime config $f missing"; done
+		rm -rf "$ROMS/galla/runtime.old"
+		[ ! -d "$ROMS/galla/runtime" ] || mv "$ROMS/galla/runtime" "$ROMS/galla/runtime.old"
+		mv "$ROMS/galla/runtime.new/runtime" "$ROMS/galla/runtime" && sync || fail "could not install runtime assets"
+		rm -rf "$ROMS/galla/runtime.new" "$ROMS/galla/runtime.old"
 	fi
 
 	new="$(cat "$STAGE/VERSION" 2>/dev/null)"

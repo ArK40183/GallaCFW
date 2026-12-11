@@ -11,17 +11,17 @@
 #   galla-coreinst default <dir>         print the full path of the core system <dir> should run (exit 1 if unknown)
 #
 # Where cores live (searched in this order):
-#   CORE_DIR  /usr/lib/libretro   inside the initramfs: only the few cores listed in board/rg-rotate/builtin-cores.txt
+#   CORE_DIR  /usr/lib/libretro   optional in-image cores (currently none; all built-ins are on ROMS)
 #   PACK_DIR  /mnt/ROMS/galla/cores    built-in cores shipped on the ROMS partition (keeps the Image small)
 #   SD        ROMS:/galla/cores   cores the user installed
 # A "built-in" core is any core named in cores.conf, wherever it lives.
 #
-# Files: /etc/galla/cores.conf (built-in core per system), /etc/galla/corelist.conf (alternatives: dir|file|name),
+# Files: /mnt/ROMS/galla/config/cores.conf (built-in core per system), /etc/galla/corelist.conf (alternatives: dir|file|name),
 # ROMS:/galla/core-defaults (dir|file). Paths can be overridden for tests: CORE_DIR, PACK_DIR, ROMS, CORES_CONF, CORELIST_CONF.
 CORE_DIR=${CORE_DIR:-/usr/lib/libretro}
 PACK_DIR=${PACK_DIR:-/mnt/ROMS/galla/cores}
 ROMS=${ROMS:-/mnt/ROMS}
-CORES_CONF=${CORES_CONF:-/etc/galla/cores.conf}
+CORES_CONF=${CORES_CONF:-/mnt/ROMS/galla/config/cores.conf}
 CORELIST_CONF=${CORELIST_CONF:-/etc/galla/corelist.conf}
 CORE_URL=${CORE_URL:-https://buildbot.libretro.com/nightly/linux/aarch64/latest}
 SD="$ROMS/galla/cores"

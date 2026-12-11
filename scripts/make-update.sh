@@ -29,6 +29,12 @@ if ls "$CORES"/*_libretro.so >/dev/null 2>&1; then
 	members="$members cores.tar"
 fi
 # Dolphin + Triforce add-on (offload-dolphin.sh): shipped as-is, the updater puts it in ROMS:/galla/.
+# RetroArch and its emulator configs are shipped as runtime.tar into ROMS:/galla/.
+RUNTIME="$IMAGES/galla/runtime"
+if [ -x "$RUNTIME/bin/retroarch" ]; then
+  (cd "$IMAGES/galla" && tar --format=ustar --owner=0 --group=0 --numeric-owner -cf "$tmp/runtime.tar" runtime)
+  members="$members runtime.tar"
+fi
 # Include Dolphin automatically when it was built; current updater accepts this optional payload.
 if [ -f "$IMAGES/galla/dolphin.sqfs" ]; then
 	cp "$IMAGES/galla/dolphin.sqfs" "$tmp/dolphin.sqfs"

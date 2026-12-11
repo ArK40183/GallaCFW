@@ -92,7 +92,7 @@ Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carri
 
 ### Keeping the kernel Image small
 
-The whole OS is an initramfs inside the kernel `Image`, and U-Boot loads that entire `Image` into RAM. **Every libretro core is moved out of the initramfs at build time** (`board/rg-rotate/offload-cores.sh`, a Buildroot finalize hook); no cores are embedded in the kernel `Image`. All cores are shipped on the writable `ROMS` partition under `ROMS:/galla/cores/`:
+The whole OS is an initramfs inside the kernel `Image`, and U-Boot loads that entire `Image` into RAM. **Every libretro core is moved out of the initramfs at build time** (`board/rg-rotate/offload-cores.sh`, a Buildroot finalize hook); no cores are embedded in the kernel `Image`. All cores are shipped on the writable `ROMS` partition under `ROMS:/galla/cores/`. RetroArch itself and its emulator configuration catalogs (`retroarch.cfg`, `cores.conf`, `coreopts.conf`) are also offloaded into `ROMS:/galla/runtime/` and `ROMS:/galla/config/`; only a runtime symlink remains at `/usr/bin/retroarch` after ROMS mounts.
 
 - `scripts/make-sdcard.sh` stages them temporarily in the boot image; first boot migrates them into `ROMS:/galla/cores/`.
 - `scripts/make-update.sh` puts them in `update.tar` as `cores.tar`; the on-device updater installs them directly into `ROMS:/galla/cores/`, checking ROMS free space before writing.
@@ -293,3 +293,8 @@ It is a thin layer over `wpa_supplicant` + `udhcpc`, driven by `/usr/bin/galla-w
 ### Bluetooth
 
 Configuration > Bluetooth has an on/off switch, the connected device, **Paired devices** (A connects / disconnects, X forgets) and **Add device** (scans for a few seconds, A pairs; no PIN, so game pads, most keyboards and mice). It is a thin layer over BlueZ, driven by `/usr/bin/galla-bluetooth` (`status|on|off|boot|restore|save|scan|list|pair|connect|disconnect|forget`) and started at boot by `S37galla-bluetooth`. The on/off flag is `ROMS:/galla/bluetooth` and the pairings are kept in `ROMS:/galla/bluetooth.tar` (FAT cannot hold BlueZ's `AA:BB:...` folder names). The kernel tree's Unisoc WCN Bluetooth driver must register `hci0`; if the chip is a UART instead, put the `hciattach` arguments in `ROMS:/galla/bt-hciattach`. With no adapter the page shows "No adapter found".
+
+
+### Runtime payload offloading
+
+RetroArch and the emulator configuration catalogs are not embedded in the kernel initramfs. The Buildroot finalize hook `board/rg-rotate/offload-runtime.sh` moves the RetroArch executable and `retroarch.cfg`, `cores.conf`, and `coreopts.conf` into `output/images/galla/runtime/`. `make-sdcard.sh` stages this payload on the GALLA boot partition for first boot; `S30galla-roms` migrates it to `ROMS:/galla/runtime/` and `ROMS:/galla/config/`, then creates `/usr/bin/retroarch` as a symlink to the ROMS copy. The UI and core installer read the configuration catalogs directly from ROMS. Updates carry the same files in `runtime.tar`. Shared runtime libraries remain in the base system so RetroArch can start reliably and other system tools retain their dependencies.
