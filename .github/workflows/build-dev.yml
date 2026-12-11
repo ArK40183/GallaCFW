@@ -1,4 +1,4 @@
-name: Build GallaOS
+name: Build GallaOS Development
 
 on:
   workflow_dispatch:
