@@ -2117,7 +2117,7 @@ static const int INFO_TARGET[NINFO] = {
 	S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_BIOS, S_CREDITS, -1, S_THIRD
 };
 static const char *CONFIG_LABEL[7] = {
-	"General Settings", "Customisation", "Connectivity", "Cores", "Power", "Storage", "Backup"
+	"General Settings", "Customisation", "Connectivity", "Emulators", "Power", "Storage", "Backup"
 };
 
 static Item *add_item(const char *label, const char *value, int ref)
