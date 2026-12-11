@@ -114,13 +114,13 @@ So adding a core needs no extra step: add its package and `cores.conf` line as d
 
 ### Core Installer
 
-Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/runtime-config/cores.conf`, plus the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
+Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/runtime-config/cores.conf`, plus the alternatives in `package/galla/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
 
 1. Copy `<core>_libretro.so` or its buildbot zip from a PC into `ROMS:/cores/` (`https://buildbot.libretro.com/nightly/linux/aarch64/latest/`). It must be a 64-bit ARM Linux build.
 2. Open the installer. The row says **Ready**; **A** installs it into `ROMS:/galla/cores/` (it survives OS updates).
 3. **A** on an installed row makes it that system's default (`ROMS:/galla/core-defaults`); **A** on the built-in row switches back. **X** removes an installed core.
 
-Installed cores also appear in the **Core** choice of a game's or folder's options menu. The work is done by the `galla-coreinst` package (`/usr/bin/galla-coreinst`, a shell tool the launcher and `galla-session` both call; test: `package/rgos/galla-coreinst/tests/coreinst-test.sh`). Zip install needs BusyBox `unzip`; copy the `.so` out of the zip if that is missing. BIOS needs are per system, not per core (see below).
+Installed cores also appear in the **Core** choice of a game's or folder's options menu. The work is done by the `galla-coreinst` package (`/usr/bin/galla-coreinst`, a shell tool the launcher and `galla-session` both call; test: `package/galla/galla-coreinst/tests/coreinst-test.sh`). Zip install needs BusyBox `unzip`; copy the `.so` out of the zip if that is missing. BIOS needs are per system, not per core (see below).
 
 ### Core settings
 
@@ -180,7 +180,7 @@ Controls: D-pad moves, **A** selects/opens, **B** goes back (up one folder when 
 
 Optional cover art: put it in `ROMS:/artwork/` using the same path as the ROM, with `.png` (or `.jpg`/`.jpeg`) added after the full ROM file name, extension included. For example `ROMS:/roms/gb/gigidy/mario.gb` gets `ROMS:/artwork/gb/gigidy/mario.gb.png`. Because the ROM's own extension is kept, `mario.gb`, `mario.nes` and `mario.sfc` in the same folder can each have their own art. It is shown beside the selected game. The older flat `ROMS:/galla/covers/<rom file name without extension>.png` still works as a fallback; games without art get a generated card. Favourites, history, play counts, settings and overrides live in `ROMS:/galla/`.
 
-Font and icon art: edit `br2-external/package/rgos/galla-ui/tools/gen-pixel-assets.py`, then run it to rewrite `src/galla-pixel.h`.
+Font and icon art: edit `br2-external/package/galla/galla-ui/tools/gen-pixel-assets.py`, then run it to rewrite `src/galla-pixel.h`.
 
 ## Updating
 
@@ -206,7 +206,7 @@ The menu name is the file name (`my-shader.glsl` shows as "My shader"). To set a
 
 ## Boot logo
 
-`galla-display` draws the default logo (the launcher's red/black gradient with **GALLA**). To use your own, add a binary PPM (`P6`, 8-bit, ideally 240x240 or 720x720, under ~1.7 MB) at `br2-external/board/rg-rotate/overlay/usr/share/galla/bootlogo.ppm`. Keep the bottom edge free for the update progress bar. Preview the default with `br2-external/package/rgos/galla-display/tests/preview.sh <outdir>`.
+`galla-display` draws the default logo (the launcher's red/black gradient with **GALLA**). To use your own, add a binary PPM (`P6`, 8-bit, ideally 240x240 or 720x720, under ~1.7 MB) at `br2-external/board/rg-rotate/overlay/usr/share/galla/bootlogo.ppm`. Keep the bottom edge free for the update progress bar. Preview the default with `br2-external/package/galla/galla-display/tests/preview.sh <outdir>`.
 
 ## Build
 
@@ -279,7 +279,7 @@ The Rotate's buttons arrive over a UART, so `galla-serialpad` (`br2-external/pac
 
 **Tap Menu** during a game (press and release it on its own) to pause and slide a menu in from the left edge: **Resume**, **Restart**, **Shader**, **Quit**. D-pad Up/Down moves (hold to scroll), **A** or **Start** picks, **B** or **Menu** again resumes. A, Start and B act when you let go of them, so the game never sees the press that resumed it. The panel shows the same cleaned-up game name as the launcher (no `(USA)`/`[!]` tags). **Shader** switches to the next shader and keeps the menu up so you can see the change behind it. Quit ends the game and returns to the launcher.
 
-The daemon rescans for pads every few seconds, so the built-in pad is picked up even if a USB pad was already connected. It is a small daemon, `galla-gamemenu` (`package/rgos/galla-gamemenu/src/galla-gamemenu.c`, started by `S33galla-gamemenu`). RetroArch here has no networking, so it is driven through the same stdin FIFO as the volume keys: `PAUSE_TOGGLE`, `RESET`, `SHADER_NEXT`, `QUIT`. The panel is a RetroArch image overlay with one screen per highlighted entry plus a hidden one, and RetroArch can only step to the *next* overlay, so moving the highlight up steps round the ring (a brief flicker of the other screens). It is not artwork: `galla-gamemenu --render <dir> [title]` draws it from the item table in `galla-gamemenu.c` (panel, game title, rows, selection bar, hint footer, in the launcher's pixel font) and `galla-session` runs that before every game. To change an entry, edit `ITEMS` and `menu_pick`; the screen count and navigation follow. Logic test: `package/rgos/galla-gamemenu/tests/gamemenu-test.sh`.
+The daemon rescans for pads every few seconds, so the built-in pad is picked up even if a USB pad was already connected. It is a small daemon, `galla-gamemenu` (`package/galla/galla-gamemenu/src/galla-gamemenu.c`, started by `S33galla-gamemenu`). RetroArch here has no networking, so it is driven through the same stdin FIFO as the volume keys: `PAUSE_TOGGLE`, `RESET`, `SHADER_NEXT`, `QUIT`. The panel is a RetroArch image overlay with one screen per highlighted entry plus a hidden one, and RetroArch can only step to the *next* overlay, so moving the highlight up steps round the ring (a brief flicker of the other screens). It is not artwork: `galla-gamemenu --render <dir> [title]` draws it from the item table in `galla-gamemenu.c` (panel, game title, rows, selection bar, hint footer, in the launcher's pixel font) and `galla-session` runs that before every game. To change an entry, edit `ITEMS` and `menu_pick`; the screen count and navigation follow. Logic test: `package/galla/galla-gamemenu/tests/gamemenu-test.sh`.
 
 Holding Menu with another button still gives the hotkeys below, so Menu+Start, Menu+Select and the rest behave as before. To turn the panel off, add `input_overlay_enable = "false"` to `ROMS:/galla/retroarch-user.cfg`.
 
