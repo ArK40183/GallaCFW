@@ -1,10 +1,7 @@
-# The core installer was moved from package/galla to package/rgos.
-# Exclude the legacy location so stale files in an existing checkout cannot
-# register the same Buildroot package twice.
-GALLA_LEGACY_PACKAGE_MKS = \
-	$(BR2_EXTERNAL_GALLA_PATH)/package/galla/galla-coreinst/galla-coreinst.mk \
-	$(BR2_EXTERNAL_GALLA_PATH)/package/galla/galla-display/galla-display.mk
-GALLA_EXTERNAL_PACKAGE_MKS = $(filter-out $(GALLA_LEGACY_PACKAGE_MKS),$(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
+# Packages were relocated from package/galla to package/rgos. Exclude
+# every legacy package/galla makefile so stale files in an existing checkout
+# cannot register a relocated Buildroot package more than once.
+GALLA_EXTERNAL_PACKAGE_MKS = $(filter-out $(BR2_EXTERNAL_GALLA_PATH)/package/galla/%,$(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
 include $(sort $(GALLA_EXTERNAL_PACKAGE_MKS))
 
 # Shared recipe for libretro cores (package/emulators/libretro/galla-core-*). $(1) = makefile name (default Makefile), $(2) = optional extra
