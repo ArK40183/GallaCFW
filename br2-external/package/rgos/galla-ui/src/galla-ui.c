@@ -1480,6 +1480,44 @@ static void density_toggle(void)
 	if ((f = fopen(DENSITY_FILE, "w"))) { fprintf(f, "%s\n", dense ? "Compact" : "Comfortable"); fclose(f); }
 }
 
+/* ------------------------------------------------------- artwork style */
+
+/* Settings > Customisation > Artwork: Pixelated (default) shrinks the cover to the 80x80 logical canvas like the rest of the
+ * UI; Full resolution keeps it at real panel resolution (80 * UI_SCALE square). The canvas only has logical pixels, so the
+ * full-res picture is laid over the already upscaled output in present(): draw_preview() leaves its slot filled with ART_KEY
+ * and present() only overlays when that slot is still untouched (so fades and dialogs on top of it just show a plain box). */
+
+#define ARTSTYLE_FILE GALLA_DIR "/artstyle"
+#define ART_KEY_R 1
+#define ART_KEY_G 0
+#define ART_KEY_B 1
+
+static int art_full;                    /* 0 Pixelated, 1 Full resolution */
+static int art_reload;                  /* the style changed: reload the current cover */
+static SDL_Surface *art_surf;           /* full-res cover on a COVER*UI_SCALE square, in the canvas pixel format */
+static SDL_Texture *art_tex;            /* same for the SDL fallback presenter */
+static int art_x, art_y;                /* its slot on the logical canvas */
+static int art_on;                      /* draw_preview() left the slot for the overlay this frame */
+static unsigned art_sig;                /* changes with the overlay's picture/position: forces a full framebuffer redraw */
+
+static void artstyle_load(void)
+{
+	char v[16];
+	art_full = 0;
+	if (!read_file(ARTSTYLE_FILE, v, sizeof(v))) {
+		v[strcspn(v, "\r\n")] = 0;
+		art_full = !strcasecmp(v, "Full");
+	}
+}
+
+static void artstyle_toggle(void)
+{
+	FILE *f;
+	art_full = !art_full;
+	art_reload = 1;
+	if ((f = fopen(ARTSTYLE_FILE, "w"))) { fprintf(f, "%s\n", art_full ? "Full" : "Pixelated"); fclose(f); }
+}
+
 /* ------------------------------------------------------- boot logo */
 
 /* The boot code (galla-display) draws its built-in logo before the SD card is mounted. With "Custom" chosen it
@@ -1668,7 +1706,7 @@ static void shader_step(int dir)
 	if ((f = fopen(SHADER_FILE, "w"))) { fprintf(f, "%s\n", shaders[shader_cur].id); fclose(f); }
 }
 
-/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort, 5 shader */
+/* one Customisation row: 0 color scheme, 1 font size, 2 list density, 3 boot logo, 4 game sort, 5 shader, 6 artwork */
 static void custom_step(int which, int dir)
 {
 	if (which == 1) fontsize_toggle();
@@ -1676,6 +1714,7 @@ static void custom_step(int which, int dir)
 	else if (which == 3) logo_toggle();
 	else if (which == 4) sort_step(dir);
 	else if (which == 5) shader_step(dir);
+	else if (which == 6) artstyle_toggle();
 	else theme_step(dir);
 }
 
@@ -2907,6 +2946,7 @@ static void build(void)
 			add_item("Color scheme", THEMES[theme].name, 0);
 			add_item("Font size", font_large ? "Large" : "Normal", 1);
 			add_item("List density", dense ? "Compact" : "Comfortable", 2);
+			add_item("Artwork", art_full ? "Full resolution" : "Pixelated", 6);
 			add_item("Game sort", SORT_NAME[sort_get()], 4);   /* same setting as General Settings > Game list sort */
 			add_item("Shader", shader_label(), 5);
 			add_item("Boot logo", !logo_custom ? "Default" : access(LOGO_PPM, R_OK) ? "Custom (no image)" : "Custom", 3);
@@ -3125,9 +3165,12 @@ static int cover_path(const Game *g, int n, char *out, size_t sz)
 
 static void load_cover(const Game *g)
 {
-	if (!strcmp(cover_key, g->path)) return;
+	if (!art_reload && !strcmp(cover_key, g->path)) return;
+	art_reload = 0;
 	snprintf(cover_key, sizeof(cover_key), "%s", g->path);
 	if (cover_tex) { SDL_DestroyTexture(cover_tex); cover_tex = NULL; }
+	if (art_surf) { SDL_FreeSurface(art_surf); art_surf = NULL; }
+	if (art_tex) { SDL_DestroyTexture(art_tex); art_tex = NULL; }
 	for (int i = 0; !cover_tex; i++) {
 		char p[PATH_MAX + 64];
 		int r = cover_path(g, i, p, sizeof(p));
@@ -3155,6 +3198,24 @@ static void load_cover(const Game *g)
 			cover_w = tw; cover_h = th;
 			SDL_FreeSurface(dst);
 		}
+		if (art_full && cover_tex) {
+			/* full-resolution copy: fitted into a COVER*UI_SCALE square (panel colour around it), smooth-scaled once */
+			int box = COVER * UI_SCALE;
+			float c2 = fminf(box / (float)src->w, box / (float)src->h);
+			int aw = clampi((int)(src->w * c2), 1, box), ah = clampi((int)(src->h * c2), 1, box);
+			SDL_Surface *scl = SDL_CreateRGBSurfaceWithFormat(0, aw, ah, 32, SDL_PIXELFORMAT_RGBA32);
+			SDL_Surface *sq = SDL_CreateRGBSurfaceWithFormat(0, box, box, 32, canvas->format->format);
+			if (scl && sq && !SDL_SoftStretchLinear(src, NULL, scl, NULL)) {
+				SDL_Rect at = { (box - aw) / 2, (box - ah) / 2, aw, ah };
+				SDL_FillRect(sq, NULL, SDL_MapRGB(sq->format, K_PANEL.r, K_PANEL.g, K_PANEL.b));
+				SDL_SetSurfaceBlendMode(scl, SDL_BLENDMODE_BLEND);
+				SDL_BlitSurface(scl, NULL, sq, &at);
+				art_surf = sq; sq = NULL;
+				if (pres_ren) art_tex = SDL_CreateTextureFromSurface(pres_ren, art_surf);
+			}
+			if (scl) SDL_FreeSurface(scl);
+			if (sq) SDL_FreeSurface(sq);
+		}
 		SDL_FreeSurface(src);
 	}
 }
@@ -3166,7 +3227,11 @@ static void draw_preview(const Game *g)
 	load_cover(g);
 	pshadow(px, py, PANEL_W, PANEL_W, 130);
 	pbox(px, py, PANEL_W, PANEL_W, K_PANEL, K_REDL);
-	if (cover_tex) {
+	if (cover_tex && art_full && art_surf && (!pres_ren || art_tex)) {
+		Col key = { ART_KEY_R, ART_KEY_G, ART_KEY_B };
+		rect(px + 4, py + 4, COVER, COVER, key);           /* present() lays the full-resolution picture over this */
+		art_x = px + 4; art_y = py + 4; art_on = 1;
+	} else if (cover_tex) {
 		SDL_Rect dst = { px + 4 + (COVER - cover_w) / 2, py + 4 + (COVER - cover_h) / 2, cover_w, cover_h };
 		SDL_SetTextureColorMod(cover_tex, 255, 255, 255);
 		SDL_RenderCopy(ren, cover_tex, NULL, &dst);
@@ -3962,10 +4027,35 @@ fail:
 /* nearest-neighbour integer upscale of the canvas into the framebuffer.
  * The framebuffer is slow, uncached memory, so only canvas rows that differ from the previous frame
  * are upscaled and written; the picture on screen is exactly the same. */
+/* The overlay is only valid while its slot on the canvas is still the untouched key colour (a fade or a dialog over it
+ * darkens/covers the key, and then the plain box is shown instead). */
+static int art_valid(void)
+{
+	Uint32 key;
+	if (!art_on || !art_surf) return 0;
+	key = SDL_MapRGB(canvas->format, ART_KEY_R, ART_KEY_G, ART_KEY_B);
+	for (int y = 0; y < COVER; y++) {
+		const Uint32 *row = (const Uint32 *)((const Uint8 *)canvas->pixels + (art_y + y) * canvas->pitch) + art_x;
+		for (int x = 0; x < COVER; x++)
+			if ((row[x] & 0x00FFFFFFu) != (key & 0x00FFFFFFu)) return 0;
+	}
+	return 1;
+}
+
 static void present_fb(void)
 {
 	const int S = UI_SCALE;
+	const int box = COVER * S;
+	static Uint32 *fb_row2;
+	int ov;
 	SDL_LockSurface(canvas);
+	ov = art_valid() && S * LW <= OW;
+	if (ov && !fb_row2) fb_row2 = malloc((size_t)LW * S * 4);
+	if (!fb_row2) ov = 0;
+	{
+		unsigned sig = ov ? ((unsigned)(uintptr_t)art_surf ^ (unsigned)(art_x * 977 + art_y)) | 1u : 0;
+		if (sig != art_sig) { art_sig = sig; fb_dirty = 1; }
+	}
 	for (int y = 0; y < LH; y++) {
 		const Uint32 *src = (const Uint32 *)((const Uint8 *)canvas->pixels + y * canvas->pitch);
 		Uint32 *prev = fb_prev + (size_t)y * LW;
@@ -3978,8 +4068,17 @@ static void present_fb(void)
 		}
 		for (int k = 0; k < S; k++) {
 			int dy = fb_yoff + y * S + k;
+			const Uint32 *out = fb_row;
 			if (dy >= OH) break;
-			memcpy(fb_map + (size_t)dy * fb_stride + (size_t)fb_xoff * 4, fb_row, (size_t)LW * S * 4);
+			if (ov) {
+				int oy = y * S + k - art_y * S;                 /* row inside the overlay picture */
+				if (oy >= 0 && oy < box) {
+					memcpy(fb_row2, fb_row, (size_t)LW * S * 4);
+					memcpy(fb_row2 + (size_t)art_x * S, (const Uint8 *)art_surf->pixels + (size_t)oy * art_surf->pitch, (size_t)box * 4);
+					out = fb_row2;
+				}
+			}
+			memcpy(fb_map + (size_t)dy * fb_stride + (size_t)fb_xoff * 4, out, (size_t)LW * S * 4);
 		}
 	}
 	SDL_UnlockSurface(canvas);
@@ -3988,7 +4087,21 @@ static void present_fb(void)
 
 static void present(void)
 {
-	if (fb_map) { present_fb(); return; }
+	if (fb_map) { present_fb(); art_on = 0; return; }
+	SDL_LockSurface(canvas);
+	if (art_tex && art_valid()) {
+		SDL_Rect d = { art_x, art_y, COVER, COVER };
+		SDL_UnlockSurface(canvas);
+		SDL_UpdateTexture(pres_tex, NULL, canvas->pixels, canvas->pitch);
+		SDL_RenderClear(pres_ren);
+		SDL_RenderCopy(pres_ren, pres_tex, NULL, NULL);
+		SDL_RenderCopy(pres_ren, art_tex, NULL, &d);
+		SDL_RenderPresent(pres_ren);
+		art_on = 0;
+		return;
+	}
+	SDL_UnlockSurface(canvas);
+	art_on = 0;
 	SDL_UpdateTexture(pres_tex, NULL, canvas->pixels, canvas->pitch);
 	SDL_RenderClear(pres_ren);
 	SDL_RenderCopy(pres_ren, pres_tex, NULL, NULL);
@@ -4045,6 +4158,7 @@ static int ui_init(void)
 	theme_load();
 	fontsize_load();
 	density_load();
+	artstyle_load();
 	logo_load();
 	bake_font();
 	bake_icons();
