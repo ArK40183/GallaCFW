@@ -3,7 +3,7 @@ menu "Galla libretro cores"
 # One directory per core under package/emulators/libretro/galla-core-<name>/ (Buildroot names a
 # package after its directory). Add a core: copy one of those directories,
 # source its Config.in here, select it in galla_defconfig, and add a line to
-# board/rg-rotate/overlay/etc/galla/cores.conf.
+# board/rg-rotate/runtime-config/cores.conf.
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-ngp/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-gambatte/Config.in"
 source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-mgba/Config.in"

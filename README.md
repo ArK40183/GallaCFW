@@ -67,7 +67,7 @@ Libretro cores are in `br2-external/package/emulators/libretro/galla-core-<name>
 | Mega Drive, Master System, Game Gear, SG-1000, Sega CD | `.md` `.gen` `.smd` `.bin` `.sms` `.gg` `.sg` `.cue` `.chd` `.iso` | `genesis_plus_gx_libretro.so` | `galla-core-genesis-plus-gx` |
 | WonderSwan / Color | `.ws` `.pc2` `.wsc` | `mednafen_wswan_libretro.so` | `galla-core-wswan` |
 
-`board/rg-rotate/overlay/etc/galla/cores.conf` is the single map the launcher and `galla-session` read, one system per line:
+`board/rg-rotate/runtime-config/cores.conf` is the single map the launcher and `galla-session` read, one system per line:
 `system folder name | menu name | tag | core | extensions`. The folder name is what the launcher matches against folders in a path.
 To add a system: copy a `galla-core-*` directory, source its `Config.in` from `galla-cores/Config.in`, set `BR2_PACKAGE_GALLA_CORE_<NAME>=y` in `galla_defconfig`, and add a line to `cores.conf`.
 
@@ -114,7 +114,7 @@ So adding a core needs no extra step: add its package and `cores.conf` line as d
 
 ### Core Installer
 
-Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/overlay/etc/galla/cores.conf`, plus the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
+Each configured system ships with one built-in core. **Applications > Core Installer** automatically lists that core for every system in `board/rg-rotate/runtime-config/cores.conf`, plus the alternatives in `package/rgos/galla-coreinst/src/corelist.conf` (`system folder | core file | name`). Keep alternative entries limited to system folders present in `cores.conf`; the core-installer test checks that all configured systems appear and that there are no orphan catalog entries. With Wi-Fi connected, select **Get** on a missing core to download it from the Libretro aarch64 buildbot. Offline, copy the core to `ROMS:/cores/`:
 
 1. Copy `<core>_libretro.so` or its buildbot zip from a PC into `ROMS:/cores/` (`https://buildbot.libretro.com/nightly/linux/aarch64/latest/`). It must be a 64-bit ARM Linux build.
 2. Open the installer. The row says **Ready**; **A** installs it into `ROMS:/galla/cores/` (it survives OS updates).
@@ -131,7 +131,7 @@ Installed cores also appear in the **Core** choice of a game's or folder's optio
 - Choices are saved per core in `ROMS:/galla/core-options/<core>.cfg` as `key = "value"` lines, so they apply to every system and game that uses that core. At launch `galla-session` merges the file over the core's option file (a copy in `/run/galla`, the profile files on the card are never edited), and a choice always wins.
 - A system whose core has no catalog entry shows "has no settings here"; use RetroArch's own menu (**Applications > RetroArch**). Triforce runs in Dolphin and has no page here.
 
-The catalog is `board/rg-rotate/overlay/etc/galla/coreopts.conf`, one setting per line: `core file | libretro option key | menu label | allowed values` (values separated by commas, so none may contain a comma; at most 12 values and 24 settings per core). It covers every core in `cores.conf` and every alternative in `corelist.conf`, except FAKE-08 and Retro8, which have no options. Keys a core does not know are ignored by the core. To add a setting, add a line with the exact key and value strings the core uses. The core-installer test fails when a core has no catalog entry, so adding a core means adding its settings too.
+The catalog is `board/rg-rotate/runtime-config/coreopts.conf`, one setting per line: `core file | libretro option key | menu label | allowed values` (values separated by commas, so none may contain a comma; at most 12 values and 24 settings per core). It covers every core in `cores.conf` and every alternative in `corelist.conf`, except FAKE-08 and Retro8, which have no options. Keys a core does not know are ignored by the core. To add a setting, add a line with the exact key and value strings the core uses. The core-installer test fails when a core has no catalog entry, so adding a core means adding its settings too.
 
 ### BIOS files
 
@@ -309,7 +309,7 @@ Configuration > Bluetooth has an on/off switch, the connected device, **Paired d
 
 ### Runtime payload offloading
 
-RetroArch and the emulator configuration catalogs are not embedded in the kernel initramfs. The Buildroot finalize hook `board/rg-rotate/offload-runtime.sh` moves the RetroArch executable and `retroarch.cfg`, `cores.conf`, and `coreopts.conf` into `output/images/galla/runtime/`. `make-sdcard.sh` stages this payload on the GALLA boot partition for first boot; `S30galla-roms` migrates it to `ROMS:/galla/runtime/` and `ROMS:/galla/config/`, then creates `/usr/bin/retroarch` as a symlink to the ROMS copy. The UI and core installer read the configuration catalogs directly from ROMS. Updates carry the same files in `runtime.tar`. Shared runtime libraries remain in the base system so RetroArch can start reliably and other system tools retain their dependencies.
+RetroArch and the emulator configuration catalogs are not embedded in the kernel initramfs. The Buildroot finalize hook `board/rg-rotate/offload-runtime.sh` moves the RetroArch executable and stages `retroarch.cfg`, `cores.conf`, and `coreopts.conf` from `board/rg-rotate/runtime-config/` into `output/images/galla/runtime/`. These runtime-only files are deliberately outside the rootfs overlay, so they are never copied into the initramfs. `make-sdcard.sh` stages this payload on the GALLA boot partition for first boot; `S30galla-roms` migrates it to `ROMS:/galla/runtime/` and `ROMS:/galla/config/`, then creates `/usr/bin/retroarch` as a symlink to the ROMS copy. The UI and core installer read the configuration catalogs directly from ROMS. Updates carry the same files in `runtime.tar`. Shared runtime libraries remain in the base system so RetroArch can start reliably and other system tools retain their dependencies.
 
 ## Frontend source
 
