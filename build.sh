@@ -139,6 +139,9 @@ printf '%s\n' "$GALLA_VERSION" > "$OVERLAY/etc/galla-version"
 say "Compiling GallaOS (this can take a long time on the first build)"
 make -C "$BUILDROOT_DIR" O="$OUTPUT_DIR" BR2_EXTERNAL="$ROOT/br2-external" -j"$JOBS"
 
+say "Checking the display driver is in the kernel"
+bash "$ROOT/scripts/check-display.sh" "$OUTPUT_DIR"
+
 say "Checking generated initramfs script permissions"
 if [[ -s "$OUTPUT_DIR/images/rootfs.cpio.gz" ]]; then
   gzip -dc "$OUTPUT_DIR/images/rootfs.cpio.gz" | cpio -itv 2>/dev/null \

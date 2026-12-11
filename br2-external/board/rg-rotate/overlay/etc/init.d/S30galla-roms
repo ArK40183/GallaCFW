@@ -159,6 +159,18 @@ setup() {
 		read -r lm < "$MNT/galla/logo"
 		[ "$lm" = Custom ] && /usr/bin/galla-display custom >/dev/null 2>&1 &
 	fi
+	# what the display did during boot, for when the panel shows garbage: ROMS:/galla/display-boot.log
+	{
+		echo "== dmesg (display / memory / initramfs lines) =="
+		dmesg 2>/dev/null | grep -i -E 'drm|sprd|dpu|dsi|panel|backlight|pwm|framebuffer|fb[0-9]|simple|reserved|initramfs|unpack|Freeing' | tail -n 150
+		echo "== /dev =="; ls -l /dev/fb* /dev/dri/* 2>&1
+		echo "== fb0 =="
+		for a in name modes virtual_size stride bits_per_pixel; do printf '%s: ' "$a"; cat "/sys/class/graphics/fb0/$a" 2>&1; done
+		echo "== drm connectors =="
+		for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && { printf '%s: ' "${c##*/}"; cat "$c/status"; cat "$c/modes" 2>/dev/null | head -n3; }; done
+		echo "== iomem reserved =="; grep -i -E 'reserved|framebuffer|Kernel' /proc/iomem 2>&1
+		echo "== cmdline =="; cat /proc/cmdline
+	} > "$MNT/galla/display-boot.log" 2>&1
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 

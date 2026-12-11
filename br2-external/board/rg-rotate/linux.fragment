@@ -5,6 +5,17 @@ CONFIG_SYSFS=y
 CONFIG_TTY=y
 CONFIG_VT=y
 CONFIG_FB=y
+# Display stack, stated explicitly so a defconfig that drops it can't leave the panel un-driven: until a DRM driver
+# registers /dev/fb0 the screen keeps U-Boot's "Booting" picture, and the kernel (whose allocator doesn't know that
+# scan-out memory is in use) scribbles over it as the initramfs unpacks, which looks like a sheared multicolour stripe.
+CONFIG_DRM=y
+CONFIG_DRM_KMS_HELPER=y
+CONFIG_DRM_MIPI_DSI=y
+CONFIG_DRM_SPRD=y
+CONFIG_DRM_PANEL=y
+CONFIG_BACKLIGHT_CLASS_DEVICE=y
+CONFIG_PWM=y
+CONFIG_PWM_SPRD=y
 CONFIG_DRM_FBDEV_EMULATION=y
 CONFIG_FRAMEBUFFER_CONSOLE=y
 CONFIG_WATCHDOG=y
