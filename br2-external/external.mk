@@ -1,4 +1,9 @@
-include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
+# The core installer was moved from package/galla to package/rgos.
+# Exclude the legacy location so stale files in an existing checkout cannot
+# register the same Buildroot package twice.
+GALLA_LEGACY_COREINST_MK = $(BR2_EXTERNAL_GALLA_PATH)/package/galla/galla-coreinst/galla-coreinst.mk
+GALLA_EXTERNAL_PACKAGE_MKS = $(filter-out $(GALLA_LEGACY_COREINST_MK),$(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
+include $(sort $(GALLA_EXTERNAL_PACKAGE_MKS))
 
 # Shared recipe for libretro cores (package/emulators/libretro/galla-core-*). $(1) = makefile name (default Makefile), $(2) = optional extra
 # compiler flags appended after Buildroot's (e.g. -O3, which then wins over its -O2). Defined here rather

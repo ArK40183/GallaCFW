@@ -8,8 +8,8 @@
 #  - GLES flavour: the Mali-G52 / Panfrost only has OpenGL ES, so build the ES 3.1 backend and not the desktop GL 4.3 one
 #    (the two are mutually exclusive). Vulkan is off. The software renderer is always built and is what galla-keisho
 #    defaults to: Keisho's README recommends it on anything without a strong GPU.
-#  - glslc runs on the build host (compiles and lints the shaders). It is installed
-#    by the native/CI host-dependency setup, not as a Buildroot target package.
+#  - glslc runs on the build host (compiles and lints the shaders): host-shaderc. If your Buildroot has no host-shaderc,
+#    install glslc on the build machine instead and drop it from DEPENDENCIES.
 #  - m68kmake (68000 opcode table generator) is built for the host by Keisho's own CMake, nothing to do here.
 #  - Keisho stays in the initramfs (galla-keisho runs /usr/bin/keisho with /usr/share/keisho as its working directory:
 #    data/games.xml and shaders/ live there). It is small next to Dolphin, so there is no offload step.
@@ -20,7 +20,7 @@ GALLA_KEISHO_GIT_SUBMODULES = YES
 GALLA_KEISHO_LICENSE = GPL-3.0+
 GALLA_KEISHO_LICENSE_FILES = LICENSE NOTICE
 GALLA_KEISHO_SUPPORTS_IN_SOURCE_BUILD = NO
-GALLA_KEISHO_DEPENDENCIES = host-pkgconf libgles libegl libdrm mesa3d alsa-lib udev \
+GALLA_KEISHO_DEPENDENCIES = host-pkgconf host-shaderc libgles libegl libdrm mesa3d alsa-lib udev \
 	pugixml harfbuzz fontconfig libcurl zlib
 
 GALLA_KEISHO_CONF_OPTS = \
