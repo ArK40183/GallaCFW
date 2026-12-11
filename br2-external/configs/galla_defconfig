@@ -121,3 +121,6 @@ BR2_PACKAGE_SEATD=y
 BR2_PACKAGE_SEATD_BUILTIN=y
 BR2_PACKAGE_LIBXKBCOMMON=y
 BR2_PACKAGE_LIBEVDEV=y
+
+# Keisho standalone (Sega Model 1/2/3): software + GLES renderers on SDL3 KMS/DRM, no compositor. The package selects what it needs.
+BR2_PACKAGE_GALLA_KEISHO=y
