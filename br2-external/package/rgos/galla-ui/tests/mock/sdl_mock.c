@@ -43,6 +43,24 @@ void SDL_FreeSurface(SDL_Surface *s) { if (s) { free(s->pixels); free(s); } }
 int SDL_LockSurface(SDL_Surface *s) { (void)s; return 0; }
 void SDL_UnlockSurface(SDL_Surface *s) { (void)s; }
 int SDL_FillRect(SDL_Surface *s, const SDL_Rect *r, Uint32 c) { (void)r; memset(s->pixels, c, s->w * s->h * 4); return 0; }
+Uint32 SDL_MapRGB(const SDL_PixelFormat *f, Uint8 r, Uint8 g, Uint8 b)
+{	/* bytes in memory are R,G,B,A like every other surface in this stand-in */
+	(void)f; Uint32 v; Uint8 p[4] = { r, g, b, 255 }; memcpy(&v, p, 4); return v;
+}
+int SDL_SetSurfaceBlendMode(SDL_Surface *s, int m) { (void)s; (void)m; return 0; }
+int SDL_BlitSurface(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, SDL_Rect *dr)
+{	/* unscaled copy at dr->x,dr->y, clipped to d; alpha-blended over d */
+	int sx = sr ? sr->x : 0, sy = sr ? sr->y : 0, w = sr ? sr->w : s->w, h = sr ? sr->h : s->h;
+	int dx = dr ? dr->x : 0, dy = dr ? dr->y : 0;
+	for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+		int tx = dx + x, ty = dy + y;
+		if (tx < 0 || ty < 0 || tx >= d->w || ty >= d->h || sx + x >= s->w || sy + y >= s->h) continue;
+		Uint8 *a = (Uint8 *)s->pixels + ((sy + y) * s->w + sx + x) * 4, *b = (Uint8 *)d->pixels + (ty * d->w + tx) * 4;
+		for (int k = 0; k < 3; k++) b[k] = (Uint8)((a[k] * a[3] + b[k] * (255 - a[3])) / 255);
+		b[3] = 255;
+	}
+	return 0;
+}
 int SDL_SoftStretch(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, const SDL_Rect *dr)
 {
 	(void)sr;(void)dr;
