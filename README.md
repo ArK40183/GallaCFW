@@ -298,3 +298,9 @@ Configuration > Bluetooth has an on/off switch, the connected device, **Paired d
 ### Runtime payload offloading
 
 RetroArch and the emulator configuration catalogs are not embedded in the kernel initramfs. The Buildroot finalize hook `board/rg-rotate/offload-runtime.sh` moves the RetroArch executable and `retroarch.cfg`, `cores.conf`, and `coreopts.conf` into `output/images/galla/runtime/`. `make-sdcard.sh` stages this payload on the GALLA boot partition for first boot; `S30galla-roms` migrates it to `ROMS:/galla/runtime/` and `ROMS:/galla/config/`, then creates `/usr/bin/retroarch` as a symlink to the ROMS copy. The UI and core installer read the configuration catalogs directly from ROMS. Updates carry the same files in `runtime.tar`. Shared runtime libraries remain in the base system so RetroArch can start reliably and other system tools retain their dependencies.
+
+## Frontend source
+
+The SDL2 launcher is maintained separately at https://github.com/GallaOS/GallaOS-Frontend.
+The Buildroot `galla-ui` package fetches that repository's `main` branch during every clean
+package build, then compiles the launcher as part of the normal GallaOS image build.

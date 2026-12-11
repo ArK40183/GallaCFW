@@ -1,12 +1,16 @@
-GALLA_UI_VERSION = 2.0
-GALLA_UI_SITE = $(BR2_EXTERNAL_GALLA_PATH)/package/rgos/galla-ui/src
-GALLA_UI_SITE_METHOD = local
+GALLA_UI_VERSION = main
+GALLA_UI_SITE = https://github.com/GallaOS/GallaOS-Frontend.git
+GALLA_UI_SITE_METHOD = git
+GALLA_UI_GIT_SUBMODULES = NO
 GALLA_UI_DEPENDENCIES = sdl2 sdl2_image
 
+# The font header is also consumed by the display and game-menu packages.
+# Keep that shared interface in the GallaOS tree while the launcher itself
+# is fetched and built from the standalone frontend repository.
 define GALLA_UI_BUILD_CMDS
-	$(TARGET_CC) $(TARGET_CFLAGS) -O2 -ffunction-sections -fdata-sections $$($(STAGING_DIR)/usr/bin/sdl2-config --cflags) \
-		$(if $(GALLA_VERSION),-DGALLA_VERSION='"$(GALLA_VERSION)"') \
-		-o $(@D)/galla-ui $(@D)/galla-ui.c \
+	$(TARGET_CC) $(TARGET_CFLAGS) -O2 -ffunction-sections -fdata-sections $$($(STAGING_DIR)/usr/bin/sdl2-config --cflags) \\
+		$(if $(GALLA_VERSION),-DGALLA_VERSION='"$(GALLA_VERSION)"') \\
+		-I$(@D)/src -o $(@D)/galla-ui $(@D)/src/galla-ui.c \\
 		$$($(STAGING_DIR)/usr/bin/sdl2-config --libs) -lSDL2_image -lm -Wl,--gc-sections $(TARGET_LDFLAGS)
 endef
 
