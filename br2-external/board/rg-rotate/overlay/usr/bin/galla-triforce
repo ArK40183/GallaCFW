@@ -78,7 +78,7 @@ export QT_PLUGIN_PATH="$B/plugins"
 # Dolphin overwrites QT_QPA_PLATFORM with xcb whenever it contains "wayland" (and the build has no xcb plugin), so the
 # platform is chosen with Qt's own -platform argument instead (see DQT below); that one Dolphin cannot override.
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
-export XKB_CONFIG_ROOT="$B/share/xkb"
+export XKB_CONFIG_ROOT="$B/share/xkb" QT_QPA_FONTDIR="$B/share/fonts"
 export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 export WLR_BACKENDS=drm,libinput WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=gles2 LIBSEAT_BACKEND=builtin
 rn="$(ls /dev/dri/renderD* 2>/dev/null | head -n 1)"; [ -n "$rn" ] && export WLR_RENDER_DRM_DEVICE="$rn"

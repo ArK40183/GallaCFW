@@ -19,6 +19,12 @@ mv "$T/usr/bin/dolphin-emu" "$S/bin/"
 [ -d "$T/usr/share/dolphin-emu" ] && mv "$T/usr/share/dolphin-emu" "$S/share/"
 # keyboard layouts for cage (wlroots needs them or it cannot create an XKB context); galla-triforce sets XKB_CONFIG_ROOT
 [ -d "$T/usr/share/X11/xkb" ] && { mkdir -p "$S/share"; mv "$T/usr/share/X11/xkb" "$S/share/xkb"; }
+# fonts: this Qt has no fontconfig, so it reads plain .ttf files from QT_QPA_FONTDIR (set by galla-triforce)
+if [ -d "$T/usr/share/fonts" ]; then
+	mkdir -p "$S/share/fonts"
+	find "$T/usr/share/fonts" -name '*.ttf' -exec cp -L {} "$S/share/fonts/" \;
+	rm -rf "$T/usr/share/fonts"
+fi
 for d in usr/lib/qt6/plugins usr/plugins usr/lib/plugins; do
 	[ -d "$T/$d" ] && { cp -a "$T/$d/." "$S/plugins/"; rm -rf "$T/$d"; }
 done
