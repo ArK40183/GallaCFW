@@ -1,6 +1,6 @@
-include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk))
+include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
 
-# Shared recipe for libretro cores (package/emulators/galla-core-*). $(1) = makefile name (default Makefile), $(2) = optional extra
+# Shared recipe for libretro cores (package/emulators/libretro/galla-core-*). $(1) = makefile name (default Makefile), $(2) = optional extra
 # compiler flags appended after Buildroot's (e.g. -O3, which then wins over its -O2). Defined here rather
 # than in a package .mk because Buildroot names a package after the directory of
 # the .mk that calls generic-package, so such files must stay self-contained.

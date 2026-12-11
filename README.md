@@ -47,7 +47,7 @@ Copy games to `ROMS:/roms/` from a PC. Put them in the root, in a folder, or in 
 
 ## Cores
 
-Libretro cores are in `br2-external/package/emulators/galla-core-<name>/`, listed in `package/emulators/galla-cores/Config.in`; shared build macros are in `br2-external/external.mk`.
+Libretro cores are in `br2-external/package/emulators/libretro/galla-core-<name>/`, listed in `package/emulators/libretro/galla-cores/Config.in`; shared build macros are in `br2-external/external.mk`.
 
 | System | Extensions | Core | Package |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carri
 
 ### Sega Model 1 / 2 / 3 (standalone Keisho)
 
-Sega Model 1, 2 and 3 arcade games run in standalone **[Keisho](https://github.com/Keisho-Emu/Keisho)** (pinned to v0.9.64 in `package/emulators/galla-keisho`).
+Sega Model 1, 2 and 3 arcade games run in standalone **[Keisho](https://github.com/Keisho-Emu/Keisho)** (pinned to v0.9.64 in `package/emulators/standalone/galla-keisho`).
 
 - Keisho draws through SDL3's KMS/DRM backend, so it needs no compositor. It is built with the software and OpenGL ES 3.1 renderers (no Vulkan: Panfrost has none) and stays in the initramfs; its data folder is `/usr/share/keisho`.
 - **Software renderer is the default** (the Mali-G52 only has GLES, and Keisho's README recommends software without a strong GPU). Change it in Keisho's menu, or with `--graphics-backend` in `ROMS:/galla/keisho-args`.

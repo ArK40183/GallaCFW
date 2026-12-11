@@ -1,23 +1,23 @@
 menu "Galla libretro cores"
 
-# One directory per core under package/emulators/galla-core-<name>/ (Buildroot names a
+# One directory per core under package/emulators/libretro/galla-core-<name>/ (Buildroot names a
 # package after its directory). Add a core: copy one of those directories,
 # source its Config.in here, select it in galla_defconfig, and add a line to
 # board/rg-rotate/overlay/etc/galla/cores.conf.
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-ngp/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-gambatte/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-mgba/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-genesis-plus-gx/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-wswan/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-fceumm/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-snes9x/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-pce/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-stella/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-fake08/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-pcsx-rearmed/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-yabause/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-mupen64plus-next/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-flycast/Config.in"
-source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/galla-core-geolith/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-ngp/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-gambatte/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-mgba/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-genesis-plus-gx/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-wswan/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-fceumm/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-snes9x/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-pce/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-stella/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-fake08/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-pcsx-rearmed/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-yabause/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-mupen64plus-next/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-flycast/Config.in"
+source "$BR2_EXTERNAL_GALLA_PATH/package/emulators/libretro/galla-core-geolith/Config.in"
 
 endmenu
