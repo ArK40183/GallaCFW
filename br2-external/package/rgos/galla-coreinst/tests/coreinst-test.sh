@@ -71,6 +71,16 @@ if [ -f "$repo_opts" ] && [ -f "$repo_cores" ]; then
 		case "$okey" in *[!A-Za-z0-9_.-]*) echo "FAIL coreopts.conf bad key: $okey"; fail=1 ;; esac
 		if ! grep -q "|$ocore|" "$repo_cores" && ! grep -q "|$ocore|" "$here/../src/corelist.conf"; then echo "FAIL coreopts.conf names an unknown core: $ocore"; fail=1; fi
 	done < "$repo_opts"
+	# Every libretro core GallaOS can run (built-in in cores.conf, alternative in corelist.conf) must have settings in the
+	# catalog, so a newly added core is never left out of Configuration > Emulators. Cores with no libretro options at all
+	# are listed here on purpose.
+	no_opts=" fake08_libretro.so retro8_libretro.so "
+	{ awk -F'|' '!/^#/ && NF>=4 && $4 !~ /^@/ {print $4}' "$repo_cores"; awk -F'|' '!/^#/ && NF>=3 {print $2}' "$here/../src/corelist.conf"; } | sort -u |
+	while read -r kc; do
+		case "$no_opts" in *" $kc "*) continue ;; esac
+		grep -q "^$kc|" "$repo_opts" || echo "FAIL coreopts.conf has no settings for core: $kc"
+	done >"$t/coreopts-missing"
+	if [ -s "$t/coreopts-missing" ]; then cat "$t/coreopts-missing"; fail=1; fi
 fi
 if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
 	mkdir -p "$t/srv"
