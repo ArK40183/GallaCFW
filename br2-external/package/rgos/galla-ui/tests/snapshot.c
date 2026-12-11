@@ -122,7 +122,7 @@ int main(int argc, char **argv)
 	scr = S_MAIN; sp = 0; enter(S_CREDITS, 0); snap("credits", 12);
 	scr = S_MAIN; sp = 0; enter(S_THIRD, 0); snap("third", 12);
 	scr = S_MAIN; sp = 0; enter(S_CONFIG, 0); sel = 3; snap("config", 12);
-	sel = 7; snap("config_check_for_updates", 12);
+	sel = 8; snap("config_check_for_updates", 12);
 	update_dialog = 2; update_choice = 0; update_prerelease = 1;
 	snprintf(update_version, sizeof(update_version), "1.2.3-beta1");
 	snprintf(update_title, sizeof(update_title), "GallaOS 1.2.3-beta1");
@@ -138,6 +138,15 @@ int main(int argc, char **argv)
 	enter(S_WIFI, 0); snap("wifi_list", 12);
 	wifi_pick(0); snprintf(kb_buf, sizeof(kb_buf), "hunter2!"); snap("wifi_password", 12); pw_kb = 0;
 	wpid = 1; wkind = WK_SCAN; snap("wifi_busy", 12); wpid = 0;
+	snprintf(bst, sizeof(bst), "on"); bcount = 1; snprintf(bname, sizeof(bname), "Xbox Controller");
+	scr = S_CONFIG; sp = 1; enter(S_CFGPAGE, CFG_BT); snap("bluetooth_page", 12);
+	nbdevs = 2;
+	snprintf(bdevs[0].mac, 18, "AA:BB:CC:DD:EE:01"); snprintf(bdevs[0].name, 48, "Xbox Controller"); bdevs[0].paired = bdevs[0].conn = 1;
+	snprintf(bdevs[1].mac, 18, "AA:BB:CC:DD:EE:02"); snprintf(bdevs[1].name, 48, "8BitDo Pro 2"); bdevs[1].paired = 1; bdevs[1].conn = 0;
+	enter(S_BTLIST, 0); snap("bluetooth_paired", 12);
+	bdevs[0].paired = bdevs[1].paired = 0; sp = 2; scr = S_CFGPAGE; ctx = CFG_BT; enter(S_BTLIST, 1); snap("bluetooth_scan", 12);
+	wpid = 1; wkind = WK_BTPAIR; snap("bluetooth_busy", 12); wpid = 0;
+	snprintf(bst, sizeof(bst), "off"); bcount = 0; nbdevs = 0;
 	snprintf(wst, sizeof(wst), "off"); wssid[0] = wip[0] = 0; nwnets = 0; sp = 0;
 	scr = S_MAIN; sp = 0; enter(S_TESTER, 0);
 	held[BTN_DPAD_UP] = held[BTN_A_CODE] = held[BTN_L_CODE] = held[BTN_STA_CODE] = 1;
