@@ -13,6 +13,10 @@ mkdir -p /run/galla /root
 if [ -d /mnt/ROMS/galla/apps ] && [ ! -f /mnt/ROMS/galla/apps/dolphin-setup.sh ]; then
 	printf '%s\n' '# Dolphin settings and pad mapping (needs the Triforce add-on, dolphin.sqfs)' 'exec /usr/bin/galla-triforce --setup' >/mnt/ROMS/galla/apps/dolphin-setup.sh 2>/dev/null
 fi
+# Applications > Keisho Setup (Keisho's own game picker and settings menu): written to the card if missing
+if [ -d /mnt/ROMS/galla/apps ] && [ ! -f /mnt/ROMS/galla/apps/keisho-setup.sh ]; then
+	printf '%s\n' '# Keisho settings and game picker (Sega Model 1/2/3)' 'exec /usr/bin/galla-keisho --setup' >/mnt/ROMS/galla/apps/keisho-setup.sh 2>/dev/null
+fi
 
 # percent -> dB for audio_volume, 20*log10(p/100). BusyBox awk here has no libm (no log()), so ln is a series:
 # halve-reduce x into [0.5,1], then ln(x) = 2*(z + z^3/3 + z^5/5 ...) with z = (x-1)/(x+1).
@@ -125,7 +129,7 @@ while :; do
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
 		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
 		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
-		# a standalone emulator picked as the Core of a game or folder ("@galla-triforce" = Dolphin)
+		# a standalone emulator picked as the Core of a game or folder ("@galla-triforce" = Dolphin, "@galla-keisho" = Keisho)
 		case "$ocore" in
 			@*) if [ -x "/usr/bin/${ocore#@}" ]; then "/usr/bin/${ocore#@}" "$rom"; continue; fi ;;
 		esac
@@ -133,6 +137,9 @@ while :; do
 			/usr/bin/galla-triforce "$rom"
 			continue
 		fi
+		case "$sys" in
+			model1|model2|model3) /usr/bin/galla-keisho "$rom"; continue ;;
+		esac
 		if [ "$sys" = "app" ]; then
 			sh "$rom" >/run/galla/app.log 2>&1
 			continue

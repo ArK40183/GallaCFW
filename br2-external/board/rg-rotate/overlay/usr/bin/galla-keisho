@@ -1,0 +1,182 @@
+#!/bin/sh
+# galla-keisho [--setup] [<game.zip>]: run a Sega Model 1 / 2 / 3 game in standalone Keisho, or (--setup) Keisho's own
+# game picker and settings menu.
+#
+# Keisho draws through SDL3's KMS/DRM backend, so it needs no compositor (unlike Dolphin). It tells Model 1, 2 and 3 sets
+# apart by the CRC32 of their contents, so one script serves all three launcher systems. Games are MAME-style .zip sets in
+# ROMS:/roms/model1, model2 and model3; the folder holding the game is also where Keisho looks for parent sets and BIOS zips.
+# Everything Keisho saves (keisho.ini, NVRAM, save states, screenshots, textures) is in ROMS:/galla/keisho, editable from a PC.
+# Menu + Select quits the game (galla-quitwatch); Keisho's own Guide (= Menu) + Start also quits. Log of the last run:
+# ROMS:/galla/keisho-last.log.
+#
+# Optional files on the card (all in ROMS:/galla/):
+#   keisho-args               one line of extra Keisho command-line options, e.g. "--graphics-backend opengl --render-scale 2"
+#   sdl-gamecontrollerdb.txt  SDL gamepad mappings, only needed if Keisho does not recognise the pad on its own
+#   env.sh                    shared with the other emulators (see README)
+export HOME=/root
+K=/usr/share/keisho            # Keisho's working directory: data/games.xml and shaders/ live under it
+ROMS=/mnt/ROMS
+U=$ROMS/galla/keisho
+LOG=/run/galla/keisho.log
+mkdir -p /run/galla /root "$U" 2>/dev/null
+chmod 700 /run/galla 2>/dev/null
+: >"$LOG"
+
+setup=0; [ "$1" = "--setup" ] && { setup=1; shift; }
+rom="$1"
+
+fin() { cp "$LOG" "$ROMS/galla/keisho-last.log" 2>/dev/null; }
+die() { echo "$*" >>"$LOG"; fin; sleep 4; exit 1; }
+
+[ -x /usr/bin/keisho ] || die "Keisho is not part of this build"
+[ -d "$K" ] || die "$K is missing (Keisho's data folder)"
+[ "$setup" = 1 ] || [ -f "$rom" ] || die "game not found: $rom"
+
+# --- ROM folders: the model1 / model2 / model3 folder (or its tag, M1 / M2 / M3) that holds the game, found by walking up
+# from the file; with none in the path (a system set from the Select menu on a folder with another name) the game's own
+# folder is used for all three. Keisho falls back to the Model 2 folder when the Model 1 or 3 one is empty.
+m1="$ROMS/roms/model1"; m2="$ROMS/roms/model2"; m3="$ROMS/roms/model3"; model=other
+if [ -n "$rom" ]; then
+	d="${rom%/*}"; found=0
+	while [ -n "$d" ] && [ "$d" != "$ROMS/roms" ] && [ "$d" != "$ROMS" ] && [ "$d" != / ]; do
+		b="$(printf '%s' "${d##*/}" | tr 'A-Z' 'a-z')"
+		case "$b" in
+			model1|m1) m1="$d"; model=model1; found=1 ;;
+			model2|m2) m2="$d"; model=model2; found=1 ;;
+			model3|m3) m3="$d"; model=model3; found=1 ;;
+		esac
+		[ "$found" = 1 ] && break
+		d="${d%/*}"
+	done
+	[ "$found" = 1 ] || { m1="${rom%/*}"; m2="$m1"; m3="$m1"; }
+fi
+mkdir -p "$U/nvram/$model" 2>/dev/null
+
+# --- first-run settings: created once, never overwritten (Keisho adds every other key itself and saves the menu's
+# changes here on exit). The software renderer is the default because the Mali-G52 here only has GLES and Keisho's
+# GPU renderers want OpenGL 4.3 / GLES 3.1 / Vulkan; its README recommends software on anything without a strong GPU.
+# Change it in Keisho's menu (Menu + A in a game, or Applications > Keisho Setup) or with --graphics-backend in keisho-args.
+[ -f "$U/keisho.ini" ] || printf '[video]\ngraphics_backend = software\n' >"$U/keisho.ini"
+
+# --- audio: SDL's ALSA output opens "default"; point it at the card galla-audio-prep picked (as RetroArch gets)
+adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
+# galla-audio-prep prints "default" when there is no sound card; pointing "default" at itself would loop, so skip it then
+case "$adev" in ''|default) ;; *) printf 'pcm.!default { type plug slave.pcm "%s" }\n' "$adev" >/root/.asoundrc ;; esac
+
+# --- environment
+export SDL_VIDEODRIVER=kmsdrm SDL_AUDIODRIVER=alsa
+export SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1
+export LC_ALL=C.UTF-8 LANG=C.UTF-8
+[ -f "$ROMS/galla/sdl-gamecontrollerdb.txt" ] && export SDL_GAMECONTROLLERCONFIG_FILE="$ROMS/galla/sdl-gamecontrollerdb.txt"
+mkdir -p /tmp/mesa-cache
+export MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M
+[ -f "$ROMS/galla/env.sh" ] && ( . "$ROMS/galla/env.sh" ) >/dev/null 2>&1 && . "$ROMS/galla/env.sh"
+
+# --- GPU path: same idea as galla-session and galla-triforce. SDL's KMS/DRM backend needs an EGL context even for the
+# software renderer (it presents through it), so the Mesa driver matters. Reuse the path a RetroArch game proved this boot;
+# with none known, try Mesa's default first and, if Keisho dies at once, once more through a kmsro driver name (the display,
+# sprd, has no Mesa driver of its own), and last of all through software GL.
+pick="$(cat /run/galla/mesa.pick 2>/dev/null)"
+alt=""
+for n in kmsro rockchip meson mediatek pl111 sun4i-drm stm komeda kirin imx-drm; do
+	[ -e "/usr/lib/dri/${n}_dri.so" ] && { alt="$n"; break; }
+done
+tries="default"
+case "$pick" in
+	software) tries="software" ;;
+	''|default|user) [ -n "$alt" ] && tries="default $alt" ;;
+	*) tries="$pick" ;;
+esac
+case "$tries" in *software*) ;; *) tries="$tries software" ;; esac
+
+# --- CPU: the T618 has 2 fast and 6 slow cores. Keisho's README: speed depends on one fast core, and left to the scheduler
+# a handheld like this lands on the slow ones, so pin it to the fastest cores (same helper as galla-session).
+big_cpus() {
+	for k in cpu_capacity cpufreq/cpuinfo_max_freq; do
+		top=0; list=""; n=0; all=0
+		for c in /sys/devices/system/cpu/cpu[0-9]*; do
+			[ -r "$c/$k" ] || continue
+			v="$(cat "$c/$k" 2>/dev/null)"; [ -n "$v" ] || continue
+			all=$((all + 1)); id="${c##*cpu}"
+			if [ "$v" -gt "$top" ]; then top="$v"; list="$id"; n=1
+			elif [ "$v" -eq "$top" ]; then list="$list,$id"; n=$((n + 1)); fi
+		done
+		[ "$all" -gt 0 ] && { [ "$n" -lt "$all" ] && echo "$list"; return 0; }
+	done
+}
+PIN=""
+pcpus="$(big_cpus)"
+if [ -n "$pcpus" ] && command -v taskset >/dev/null 2>&1; then
+	if taskset -c "$pcpus" true 2>/dev/null; then PIN="taskset -c $pcpus"
+	else
+		m=0; for c in $(echo "$pcpus" | tr ',' ' '); do m=$((m + (1 << c))); done
+		[ "$m" -gt 0 ] && taskset "$(printf '0x%x' "$m")" true 2>/dev/null && PIN="taskset $(printf '0x%x' "$m")"
+	fi
+fi
+
+# --- game-time CPU governor, restored afterwards
+: >/run/galla/gov.saved
+for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+	[ -w "$g" ] || continue
+	echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
+	echo performance >"$g" 2>/dev/null
+done
+
+extra=""; [ -f "$ROMS/galla/keisho-args" ] && read -r extra <"$ROMS/galla/keisho-args"
+
+{ echo "== game: $rom ($(ls -l "$rom" 2>/dev/null | awk '{print $5}') bytes), model folder: $model"
+  echo "== rom dirs: $m1 | $m2 | $m3"
+  echo "== pin: ${PIN:-none}; extra args: ${extra:-none}; pick: ${pick:-none}; tries: $tries"
+  echo "== data"; ls "$K/data" 2>&1 | head -5
+  echo "== dri nodes"; ls -l /dev/dri 2>&1
+  echo "== gamepads SDL can see"; cat /proc/bus/input/devices 2>/dev/null | grep -A4 -i 'galla-serialpad\|gamepad\|joystick' | head -12
+} >>"$LOG" 2>&1
+
+run_once() {   # <mesa choice>
+	case "$1" in
+		default) ov="GALLA_NOOP=1" ;;
+		software) ov="LIBGL_ALWAYS_SOFTWARE=1" ;;
+		*) ov="MESA_LOADER_DRIVER_OVERRIDE=$1" ;;
+	esac
+	echo "== try $1 ($(date '+%T' 2>/dev/null))" >>"$LOG"
+	cd "$K" || return 1
+	if [ "$setup" = 1 ]; then
+		# no game: Keisho opens its picker. $extra is left unquoted on purpose (it is several options).
+		# shellcheck disable=SC2086
+		env $ov $PIN /usr/bin/keisho --config "$U" --fullscreen \
+			--model1-rom-dir "$m1" --model2-rom-dir "$m2" --model3-rom-dir "$m3" --nvram "$U/nvram/other" $extra >>"$LOG" 2>&1 &
+	else
+		# shellcheck disable=SC2086
+		env $ov $PIN /usr/bin/keisho --config "$U" --fullscreen \
+			--model1-rom-dir "$m1" --model2-rom-dir "$m2" --model3-rom-dir "$m3" --nvram "$U/nvram/$model" $extra "$rom" >>"$LOG" 2>&1 &
+	fi
+	kp=$!
+	/usr/bin/galla-quitwatch "$kp" 2>>"$LOG" &
+	qw=$!
+	ts="$(cut -d. -f1 /proc/uptime)"
+	wait "$kp" 2>/dev/null; rc=$?
+	kill "$qw" 2>/dev/null
+	el=$(( $(cut -d. -f1 /proc/uptime) - ts ))
+	echo "== try $1 ran $el s, ended rc=$rc$([ "$rc" -gt 128 ] && echo " (killed by signal $((rc - 128)): 11 = SIGSEGV, 6 = SIGABRT, 4 = SIGILL, 7 = SIGBUS)")" >>"$LOG"
+	{ echo "-- kernel messages (gpu / oom / input)"; dmesg 2>/dev/null | grep -i -E "panfrost|mali|drm|oom|killed process|segfault" | tail -n 12; } >>"$LOG" 2>&1
+	return "$rc"
+}
+
+for t in $tries; do
+	t0="$(cut -d. -f1 /proc/uptime)"
+	run_once "$t"; rc=$?
+	[ "$rc" = 0 ] && break
+	# SIGTERM / SIGKILL = Menu + Select (galla-quitwatch) asked it to stop: never relaunch the game after that
+	case "$rc" in 143|137) break ;; esac
+	t1="$(cut -d. -f1 /proc/uptime)"
+	# Keisho died within seconds: a GPU-path problem is worth the next choice, a long run that ended is not
+	[ $((t1 - t0)) -ge 15 ] && break
+done
+
+# --- restore governors, keep the log where a PC can read it
+while read -r g v; do
+	[ -n "$v" ] && [ -w "$g" ] && echo "$v" >"$g" 2>/dev/null
+done </run/galla/gov.saved
+rm -f /root/.asoundrc
+fin
+exit 0

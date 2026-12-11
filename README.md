@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/GallaOS/GallaOS/main/distribution/GallaOS/icons/gallaos-logo.png" width=292>
+<img src="https://raw.githubusercontent.com/GallaOS/GallaOS/main/distribution/GallaOS/logos/gallaos-logo.png" width=292>
 
 ---
 
@@ -89,6 +89,18 @@ Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carri
 - **Pad mapping:** do it once in *Applications > Dolphin Setup* (Dolphin's full window; needs a touchscreen, mouse or keyboard). The pad shows up to Dolphin as the evdev device `galla-serialpad`. Map the Triforce controls (Coin, Service, Test) in Dolphin's controller settings.
 - **Menu + Select** quits the game (`galla-quitwatch`). The log of the last run is `ROMS:/galla/triforce-last.log`.
 - The Mali-G52 and two Cortex-A75 cores are well below what Dolphin is normally run on: expect to tune `GFX.ini` per game, and some games may not reach full speed.
+
+### Sega Model 1 / 2 / 3 (standalone Keisho)
+
+Sega Model 1, 2 and 3 arcade games run in standalone **[Keisho](https://github.com/Keisho-Emu/Keisho)** (pinned to v0.9.64 in `package/emulators/galla-keisho`).
+
+- Keisho draws through SDL3's KMS/DRM backend, so it needs no compositor. It is built with the software and OpenGL ES 3.1 renderers (no Vulkan: Panfrost has none) and stays in the initramfs; its data folder is `/usr/share/keisho`.
+- **Software renderer is the default** (the Mali-G52 only has GLES, and Keisho's README recommends software without a strong GPU). Change it in Keisho's menu, or with `--graphics-backend` in `ROMS:/galla/keisho-args`.
+- Games are MAME-style `.zip` sets in `ROMS:/roms/model1/`, `model2/` and `model3/`. Keisho identifies them by CRC32, so one launcher script (`galla-keisho`) serves all three. Parent sets and BIOS zips go in the same folder as the game. Model 1 and 3 fall back to the Model 2 folder when theirs is empty.
+- Everything Keisho saves (`keisho.ini`, NVRAM, save states, screenshots, textures) is in `ROMS:/galla/keisho/`. The log of the last run is `ROMS:/galla/keisho-last.log`.
+- `galla-keisho` pins Keisho to the two fast Cortex-A75 cores (its speed depends on one fast core) and sets the performance governor for the game.
+- **Menu + Select** quits the game (`galla-quitwatch`); Keisho's own Guide (= Menu) + Start also quits. **Menu + A** opens Keisho's settings. *Applications > Keisho Setup* opens its game picker and settings with no game loaded.
+- Optional files in `ROMS:/galla/`: `keisho-args` (extra command-line options), `sdl-gamecontrollerdb.txt` (extra gamepad mappings), `env.sh`.
 
 ### Keeping the kernel Image small
 

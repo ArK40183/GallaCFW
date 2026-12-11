@@ -1,0 +1,27 @@
+config BR2_PACKAGE_GALLA_KEISHO
+	bool "galla-keisho (Sega Model 1/2/3)"
+	depends on BR2_aarch64
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_12
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	select BR2_PACKAGE_HOST_SHADERC
+	select BR2_PACKAGE_LIBDRM
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_PUGIXML
+	select BR2_PACKAGE_HARFBUZZ
+	select BR2_PACKAGE_FONTCONFIG
+	select BR2_PACKAGE_LIBCURL
+	select BR2_PACKAGE_LIBCURL_OPENSSL
+	help
+	  Keisho, a standalone Sega Model 1, 2 and 3 arcade emulator
+	  (github.com/Keisho-Emu/Keisho). Built with the software and
+	  OpenGL ES 3.1 renderers (no Vulkan: Panfrost on the Mali-G52 has no
+	  Vulkan driver) and its own SDL3 with the KMS/DRM backend, so it draws
+	  without a compositor. Launched by /usr/bin/galla-keisho for the
+	  model1, model2 and model3 systems in cores.conf.
+
+comment "galla-keisho needs aarch64, a toolchain w/ C++, threads, gcc >= 12 and OpenGL ES + EGL"
+	depends on !BR2_aarch64 || !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS || \
+		!BR2_TOOLCHAIN_GCC_AT_LEAST_12 || !BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_HAS_LIBEGL
