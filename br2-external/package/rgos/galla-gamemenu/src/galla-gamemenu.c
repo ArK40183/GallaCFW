@@ -478,6 +478,7 @@ static int write_png(const char *path, const uint8_t *rgba, int w, int h)
 	ok = fwrite(sig, 1, 8, f) == 8 && png_chunk(f, "IHDR", ihdr, 13) && png_chunk(f, "IDAT", z, (uint32_t)zlen) &&
 	     png_chunk(f, "IEND", NULL, 0);
 	if (fclose(f)) ok = 0;
+	if (!ok) remove(path);   /* never leave a truncated PNG behind (SD card full) */
 out:
 	free(raw); free(z);
 	return ok;
