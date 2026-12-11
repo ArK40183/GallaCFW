@@ -58,6 +58,10 @@
 #define ART_DIR     ROMS_ROOT "/artwork"         /* ROMS:/artwork mirrors roms/: roms/gb/x/mario.gb -> artwork/gb/x/mario.gb.png */
 #define APP_DIR     GALLA_DIR "/apps"
 #define CORE_SD_DIR GALLA_DIR "/cores"           /* cores installed by the Core Installer (ROMS:/galla/cores) */
+#ifndef COREOPTS_CONF
+#define COREOPTS_CONF "/etc/galla/coreopts.conf" /* per-core settings catalog (Configuration > Emulators) */
+#endif
+#define COREOPT_DIR GALLA_DIR "/core-options"    /* the user's choices, one <core>.cfg per core; galla-session merges them at launch */
 #ifndef WIFI_BIN
 #define WIFI_BIN    "/usr/bin/galla-wifi"        /* Connectivity > Wi-Fi: scan, join, on/off (see that script) */
 #endif
@@ -2073,10 +2077,18 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI
+	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI, S_COREOPTS
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
+
+/* Configuration > Emulators > <system>: the settings of the core that system uses (see coreopts.conf) */
+#define MAXCOPT 24
+#define MAXCVAL 12
+typedef struct { char key[56], label[40]; int nval, cur; char val[MAXCVAL][28]; } CoreOpt;   /* cur: -1 = Default, else index into val */
+static CoreOpt copt[MAXCOPT];
+static int ncopt;
+static char copt_core[64], copt_cname[48];
 static Item *items;
 static int nitems, capitems;
 
@@ -2163,6 +2175,7 @@ static const char *screen_title(void)
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
 	case S_TZ:       return "Timezone";
 	case S_WIFI:     return "Wi-Fi Networks";
+	case S_COREOPTS: return copt_cname;
 	case S_BROWSE: {
 		const char *sl = bdepth ? strrchr(bdir, '/') : NULL;
 		return sl ? sl + 1 : "Games";
@@ -2184,6 +2197,7 @@ static const char *screen_empty(void)
 	case S_BIOS:     return "No BIOS files needed";
 	case S_COREINST: return "No cores listed";
 	case S_WIFI:     return "No networks found - X to rescan";
+	case S_COREOPTS: return "No settings for this core";
 	}
 	return "Nothing to show";
 }
@@ -2336,6 +2350,7 @@ static pid_t wpid;                                    /* background galla-wifi j
 static int wkind;
 static char wpend[40], wcore[64];                     /* network being joined / core being downloaded */                                /* network being joined */
 static void build(void);
+static void enter(int s, int c);
 static void go_back(void);
 static void load_corerows(void);
 
@@ -2462,6 +2477,200 @@ static void coreinst_ok(int i)
 static void coreinst_remove(int i)
 {
 	if (i >= 0 && i < ncrow && core_removable(&crow[i])) coreinst_run("remove", crow[i].file, NULL);
+}
+
+/* ------------------------------------------------------------ Configuration > Emulators
+ * One row per supported system. Left/Right switch the core the system runs by default among the ones that are
+ * installed (the built-in core, plus anything installed from Applications > Core Installer); that is the same choice
+ * the Core Installer's "Use" makes, stored by galla-coreinst in ROMS:/galla/core-defaults. A opens the settings of the
+ * core the system uses now (catalog: coreopts.conf). A choice is stored in ROMS:/galla/core-options/<core>.cfg, which
+ * galla-session merges over the core's options at launch, so it applies to every game that runs on that core. */
+
+/* the cores a system can use right now: idx[] = rows of crow[], *cur = which of them is the default (-1 = none) */
+static int emu_choices(const char *dir, int *idx, int max, int *cur)
+{
+	int n = 0;
+	*cur = -1;
+	for (int i = 0; i < ncrow && n < max; i++) {
+		if (strcmp(crow[i].dir, dir)) continue;
+		if (!core_state_is(&crow[i], "default") && !core_state_is(&crow[i], "installed")) continue;
+		if (core_state_is(&crow[i], "default")) *cur = n;
+		idx[n++] = i;
+	}
+	return n;
+}
+
+static const char *emu_core_name(const CoreRow *r)
+{
+	const char *n = r->name;
+	if (r->builtin && !strncmp(n, "mednafen_", 9)) n += 9;   /* "mednafen_pce_fast" -> "pce_fast": rows are narrow */
+	return n;
+}
+
+static void emu_value(int si, char *out, size_t n)
+{
+	int idx[16], cur, c = emu_choices(systems[si].dir, idx, 16, &cur);
+	if (!c) snprintf(out, n, "%s", systems[si].core[0] == '@' ? "Dolphin" : "No core");
+	else if (cur < 0) snprintf(out, n, c > 1 ? "< None >" : "None");
+	else if (c > 1) snprintf(out, n, "< %s >", emu_core_name(&crow[idx[cur]]));
+	else snprintf(out, n, "%s", emu_core_name(&crow[idx[cur]]));
+}
+
+static void emu_adjust(int dir)
+{
+	int idx[16], cur, c, keep = sel;
+	if (scr != S_CFGPAGE || ctx != 3 || !nitems) return;
+	c = emu_choices(systems[items[sel].ref].dir, idx, 16, &cur);
+	if (c > 1) {
+		const CoreRow *r = &crow[idx[cur < 0 ? 0 : (cur + dir + c) % c]];
+		coreinst_run("use", r->dir, r->builtin ? "builtin" : r->file);
+	}
+	build();                                          /* re-reads the rows, so the new default shows */
+	sel = keep < nitems ? keep : 0;
+}
+
+static void copt_path(char *out, size_t n)
+{
+	char b[64], *so;
+	snprintf(b, sizeof(b), "%s", copt_core);
+	if ((so = strstr(b, ".so"))) *so = 0;
+	snprintf(out, n, "%s/%s.cfg", COREOPT_DIR, b);
+}
+
+/* `key = "value"` -> key, value (the line is edited in place). Returns 0 for blanks and comments. */
+static int copt_parse(char *line, char **key, char **val)
+{
+	char *eq, *e, *v;
+	size_t l;
+	line[strcspn(line, "\r\n")] = 0;
+	while (*line == ' ' || *line == '\t') line++;
+	if (!*line || *line == '#' || !(eq = strchr(line, '='))) return 0;
+	v = eq + 1;
+	for (e = eq; e > line && (e[-1] == ' ' || e[-1] == '\t'); ) e--;
+	*e = 0;
+	while (*v == ' ' || *v == '\t') v++;
+	if (*v == '"') v++;
+	l = strlen(v);
+	if (l && v[l - 1] == '"') v[l - 1] = 0;
+	*key = line; *val = v;
+	return **key != 0;
+}
+
+/* the settings the catalog offers for `core`, each set to what the user's file says (else Default) */
+static void copt_load(const char *core)
+{
+	char line[512], path[PATH_MAX];
+	FILE *f = fopen(COREOPTS_CONF, "r");
+	ncopt = 0;
+	snprintf(copt_core, sizeof(copt_core), "%s", core);
+	while (f && ncopt < MAXCOPT && fgets(line, sizeof(line), f)) {
+		char *fld[4], *c = line;
+		int i;
+		line[strcspn(line, "\r\n")] = 0;
+		if (!line[0] || line[0] == '#') continue;
+		for (i = 0; i < 4; i++) {
+			fld[i] = c;
+			if (i < 3) { if (!(c = strchr(c, '|'))) break; *c++ = 0; }
+		}
+		if (i < 3 || strcmp(fld[0], core)) continue;
+		CoreOpt *o = &copt[ncopt];
+		memset(o, 0, sizeof(*o));
+		snprintf(o->key, sizeof(o->key), "%s", fld[1]);
+		snprintf(o->label, sizeof(o->label), "%s", fld[2]);
+		for (char *v = fld[3]; v && o->nval < MAXCVAL; ) {
+			char *e = strchr(v, ',');
+			if (e) *e++ = 0;
+			if (*v) snprintf(o->val[o->nval++], sizeof(o->val[0]), "%s", v);
+			v = e;
+		}
+		if (!o->nval) continue;
+		o->cur = -1;
+		ncopt++;
+	}
+	if (f) fclose(f);
+	copt_path(path, sizeof(path));
+	if ((f = fopen(path, "r"))) {
+		while (fgets(line, sizeof(line), f)) {
+			char *k, *v;
+			if (!copt_parse(line, &k, &v)) continue;
+			for (int i = 0; i < ncopt; i++)
+				if (!strcmp(copt[i].key, k))
+					for (int j = 0; j < copt[i].nval; j++)
+						if (!strcmp(copt[i].val[j], v)) copt[i].cur = j;
+		}
+		fclose(f);
+	}
+}
+
+/* rewrite the user's file: lines for keys the catalog does not own (hand-edited from a PC) stay, the rest follow the menu */
+static void copt_save(void)
+{
+	char path[PATH_MAX], tmp[PATH_MAX], line[512], cp[512];
+	FILE *in, *out;
+	int written = 0;
+	mkdir(COREOPT_DIR, 0755);
+	copt_path(path, sizeof(path));
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	if (!(out = fopen(tmp, "w"))) { show_notice("Could not save", "the core settings", "Is the SD card", "mounted?"); return; }
+	if ((in = fopen(path, "r"))) {
+		while (fgets(line, sizeof(line), in)) {
+			char *k, *v;
+			int owned = 0;
+			snprintf(cp, sizeof(cp), "%s", line);
+			if (copt_parse(cp, &k, &v))
+				for (int i = 0; i < ncopt; i++) if (!strcmp(copt[i].key, k)) owned = 1;
+			if (owned) continue;
+			fputs(line, out);
+			if (!strchr(line, '\n')) fputc('\n', out);
+			written++;
+		}
+		fclose(in);
+	}
+	for (int i = 0; i < ncopt; i++)
+		if (copt[i].cur >= 0) { fprintf(out, "%s = \"%s\"\n", copt[i].key, copt[i].val[copt[i].cur]); written++; }
+	if (fclose(out) || !written) {
+		remove(tmp);
+		if (!written) remove(path);                  /* everything is on Default again: no file at all */
+		else show_notice("Could not save", "the core settings", "Card full?", "");
+		return;
+	}
+	if (rename(tmp, path)) { remove(tmp); show_notice("Could not save", "the core settings", "Card full?", ""); }
+}
+
+static void copt_adjust(int dir)
+{
+	int keep = sel;
+	if (scr != S_COREOPTS || !nitems) return;
+	CoreOpt *o = &copt[items[sel].ref];
+	int m = o->nval + 1;                              /* Default plus every value, wrapping both ways */
+	o->cur = (((o->cur + 1 + dir) % m) + m) % m - 1;
+	copt_save();
+	build();
+	sel = keep < nitems ? keep : 0;
+}
+
+static void copt_reset(void)
+{
+	int keep = sel;
+	if (scr != S_COREOPTS) return;
+	for (int i = 0; i < ncopt; i++) copt[i].cur = -1;
+	copt_save();                                      /* leaves only lines the catalog does not know */
+	build();
+	sel = keep < nitems ? keep : 0;
+}
+
+/* A on a system: open the settings of the core it uses */
+static void emu_open(int si)
+{
+	int idx[16], cur;
+	load_corerows();
+	emu_choices(systems[si].dir, idx, 16, &cur);
+	if (systems[si].core[0] == '@') { show_notice(systems[si].name, "Runs in Dolphin. Map the", "pad in Applications >", "Dolphin Setup"); return; }
+	if (cur < 0) { show_notice(systems[si].name, "No core installed", "Get one in Applications", "> Core Installer"); return; }
+	snprintf(copt_cname, sizeof(copt_cname), "%s", emu_core_name(&crow[idx[cur]]));
+	copt_load(crow[idx[cur]].file);
+	if (!ncopt) { show_notice(copt_cname, "has no settings here.", "Use RetroArch's menu", "in Applications"); return; }
+	enter(S_COREOPTS, si);
 }
 
 static void build(void)
@@ -2704,7 +2913,18 @@ static void build(void)
 			if (conn && wip[0]) add_item("IP address", wip, 4);
 			add_item("Join network", "", 2);
 			add_item("Forget network", "", 3);
+		} else if (ctx == 3) {                       /* Emulators: every supported system and the core it runs */
+			load_corerows();
+			for (int i = 0; i < nsys; i++) {
+				if (i == unk_sys) continue;
+				emu_value(i, buf, sizeof(buf));
+				add_item(systems[i].name, buf, i);
+			}
 		}
+		break;
+	case S_COREOPTS:
+		for (int i = 0; i < ncopt; i++)
+			add_item(copt[i].label, copt[i].cur < 0 ? "Default" : copt[i].val[copt[i].cur], i);
 		break;
 	case S_WIFI:
 		for (int i = 0; i < nwnets; i++) {
@@ -3499,7 +3719,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
-	switch (scr == S_CFGPAGE && ctx <= 2 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
+	switch (scr == S_CFGPAGE && ctx <= 3 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
 	case S_MAIN: {
 		Hint h[] = { { "A", "Select" } };
 		draw_main(dt, now);
@@ -3528,6 +3748,24 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 			h[n].glyph = "A"; h[n++].label = core_state_is(cr, "installed") ? "Use" : core_state_is(cr, "default") ? "In use" : core_state_is(cr, "missing") ? "Get" : "Install";
 			h[n].glyph = "B"; h[n++].label = "Back";
 			if (core_removable(cr)) { h[n].glyph = "X"; h[n++].label = "Remove"; }
+			draw_list(dt, now);
+			draw_footer(h, n);
+			break;
+		}
+		if (scr == S_CFGPAGE && ctx == 3) {
+			h[n].glyph = "<"; h[n++].label = "Prev";
+			h[n].glyph = ">"; h[n++].label = "Next";
+			h[n].glyph = "A"; h[n++].label = "Settings";
+			h[n].glyph = "B"; h[n++].label = "Back";
+			draw_list(dt, now);
+			draw_footer(h, n);
+			break;
+		}
+		if (scr == S_COREOPTS) {
+			h[n].glyph = "<"; h[n++].label = "Prev";
+			h[n].glyph = ">"; h[n++].label = "Next";
+			h[n].glyph = "B"; h[n++].label = "Back";
+			h[n].glyph = "X"; h[n++].label = "Reset";
 			draw_list(dt, now);
 			draw_footer(h, n);
 			break;
@@ -3639,7 +3877,11 @@ static void handle_ok(int *quit)
 		if (!nitems) break;
 		wifi_pick(items[sel].ref);
 		break;
+	case S_COREOPTS:
+		copt_adjust(1);
+		break;
 	case S_CFGPAGE:
+		if (ctx == 3 && nitems) { emu_open(items[sel].ref); break; }
 		if (ctx == 2 && nitems) { wifi_cfg_ok(items[sel].ref); break; }
 		if (ctx > 1 || !nitems) break;
 		if (ctx == 1) { custom_step(items[sel].ref, 1); build(); }
@@ -3883,6 +4125,9 @@ int main(void)
 				else if (act == A_UP && nitems) sel = sel > 0 ? sel - 1 : nitems - 1;
 				else if (act == A_DOWN && nitems) sel = sel + 1 < nitems ? sel + 1 : 0;
 				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx <= 1) settings_adjust(act == A_RIGHT ? 1 : -1);
+				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_CFGPAGE && ctx == 3) emu_adjust(act == A_RIGHT ? 1 : -1);
+				else if ((act == A_LEFT || act == A_RIGHT) && scr == S_COREOPTS) copt_adjust(act == A_RIGHT ? 1 : -1);
+				else if (act == A_X && scr == S_COREOPTS) copt_reset();
 				else if (act == A_LEFT && nitems) sel = (int)fmaxf(0, sel - (LIST_VIS - 1));
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
