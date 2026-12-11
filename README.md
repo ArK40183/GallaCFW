@@ -83,7 +83,7 @@ Neo Geo uses Geolith, which loads `.neo` files (one file per game, converted fro
 Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carries crediar's Triforce support and switches to Triforce mode by itself when it detects a Triforce game). Only Triforce is set up: there is no GameCube or Wii system.
 
 - Package `galla-dolphin` builds Dolphin's Qt frontend for GLES (no Vulkan) and runs it in batch mode inside `cage`, a one-window Wayland compositor on DRM, because Dolphin has no KMS/GBM window system of its own.
-- Dolphin, cage, Qt and their libraries are **not** in the initramfs. `board/rg-rotate/offload-dolphin.sh` packs them into `dolphin.sqfs`; `make-sdcard.sh` puts it on the GALLA partition, and a copy at `ROMS:/galla/dolphin.sqfs` also works (it is not part of `update.tar`). `galla-triforce` loop-mounts it at `/opt/dolphin`.
+- Dolphin, cage, Qt and their libraries are **not** in the initramfs. `board/rg-rotate/offload-dolphin.sh` packs them into `dolphin.sqfs`; `make-sdcard.sh` stages it for first-boot migration into `ROMS:/galla/dolphin.sqfs`; updates also install it there. `galla-triforce` loop-mounts it at `/opt/dolphin`.
 - Games go in `ROMS:/roms/triforce/` (the folder name is required: `.iso` is shared with other systems). Use one **decrypted `.iso` per game**, not MAME archives. No BIOS is needed.
 - Everything Dolphin saves lives in `ROMS:/galla/dolphin/`. First-run `Config/Dolphin.ini` and `Config/GFX.ini` are written once (ARM64 JIT, OpenGL as GLES, native resolution, ALSA); edit them from a PC. Delete them to get the defaults back.
 - **Pad mapping:** do it once in *Applications > Dolphin Setup* (Dolphin's full window; needs a touchscreen, mouse or keyboard). The pad shows up to Dolphin as the evdev device `galla-serialpad`. Map the Triforce controls (Coin, Service, Test) in Dolphin's controller settings.
@@ -92,13 +92,13 @@ Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carri
 
 ### Keeping the kernel Image small
 
-The whole OS is an initramfs inside the kernel `Image`, and U-Boot loads that entire `Image` into RAM, so every core baked into it makes the `Image` bigger. To let you add as many cores as you like, only the cores listed in `br2-external/board/rg-rotate/builtin-cores.txt` (Game Boy / GBA, NES, SNES, Mega Drive family) stay inside the initramfs. **Every other core is moved out at build time** (`board/rg-rotate/offload-cores.sh`, a Buildroot finalize hook) and shipped on the `GALLA` boot partition as `/cores/`:
+The whole OS is an initramfs inside the kernel `Image`, and U-Boot loads that entire `Image` into RAM. **Every libretro core is moved out of the initramfs at build time** (`board/rg-rotate/offload-cores.sh`, a Buildroot finalize hook); no cores are embedded in the kernel `Image`. All cores are shipped on the writable `ROMS` partition under `ROMS:/galla/cores/`:
 
-- `scripts/make-sdcard.sh` copies them into the card image and sizes the boot partition to fit (override with `BOOT_MB`).
-- `scripts/make-update.sh` puts them in `update.tar` as `cores.tar`; the on-device updater unpacks them into `/cores` as part of the update. A card whose boot partition is too small (older images were 256 MiB) refuses the update with a "not enough room" message and keeps working. Reflash the card image once to get the bigger partition.
-- At boot `S30galla-roms` mounts the boot partition read-only at `/mnt/GALLA`; `galla-coreinst` and the launcher find cores in the initramfs, then `/mnt/GALLA/cores`, then `ROMS:/galla/cores`.
+- `scripts/make-sdcard.sh` stages them temporarily in the boot image; first boot migrates them into `ROMS:/galla/cores/`.
+- `scripts/make-update.sh` puts them in `update.tar` as `cores.tar`; the on-device updater installs them directly into `ROMS:/galla/cores/`, checking ROMS free space before writing.
+- At boot `S30galla-roms` mounts the boot partition temporarily read-write, migrates the staged assets into `ROMS:/galla/`, removes the staging copy, then remounts the boot partition read-only. `galla-coreinst` and the launcher load every offloaded core from `ROMS:/galla/cores`.
 
-So adding a core needs no extra step: add its package and `cores.conf` line as described above and it lands on the boot partition automatically. List it in `builtin-cores.txt` only if it must work without the boot partition. After removing a core package, delete `out/images/cores/` so the stale file is not shipped. `make-sdcard.sh` prints the `Image` size on every build.
+So adding a core needs no extra step: add its package and `cores.conf` line as described above and it lands in `ROMS:/galla/cores` automatically. `builtin-cores.txt` is intentionally empty; do not add core names there unless you explicitly want a core embedded in the kernel. After removing a core package, delete `out/images/galla/cores/` so the stale file is not shipped. `make-sdcard.sh` prints the `Image` size on every build.
 
 ### Core Installer
 

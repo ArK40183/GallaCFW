@@ -231,7 +231,7 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" release-assets/ums512-rg-rotate.dtb
           cp out/images/rootfs.cpio.gz release-assets/rootfs.cpio.gz
           # Triforce add-on, also usable on its own: drop on the card as ROMS:/galla/dolphin.sqfs
-          [ -f out/images/dolphin.sqfs ] && cp out/images/dolphin.sqfs release-assets/dolphin.sqfs
+          [ -f out/images/galla/dolphin.sqfs ] && cp out/images/galla/dolphin.sqfs release-assets/dolphin.sqfs
 
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           ls -lh release-assets

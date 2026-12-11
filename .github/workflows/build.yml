@@ -174,7 +174,7 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
           test -s out/images/rootfs.cpio.gz
           cp out/images/rootfs.cpio.gz artifacts/
-          [ -f out/images/dolphin.sqfs ] && cp out/images/dolphin.sqfs artifacts/
+          [ -f out/images/galla/dolphin.sqfs ] && cp out/images/galla/dolphin.sqfs artifacts/
           UBOOT_IMG="$PWD/uboot.img" bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
           gzip -9 artifacts/galla-sdcard.img
           # drop on the card as ROMS:/update/update.tar, then reboot

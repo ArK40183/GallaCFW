@@ -1,12 +1,12 @@
 #!/bin/sh
 # Buildroot finalize hook (see external.mk): packs Dolphin, cage and everything only they need into
-# $BINARIES_DIR/dolphin.sqfs and takes them out of the initramfs, so the kernel Image does not grow by
+# $BINARIES_DIR/galla/dolphin.sqfs and takes them out of the initramfs, so the kernel Image does not grow by
 # the size of Qt. At run time galla-triforce loop-mounts the image at /opt/dolphin.
 #
 # usage: BINARIES_DIR=<images dir> READELF=<target readelf> MKSQUASHFS=<host mksquashfs> offload-dolphin.sh <target dir>
 set -eu
 T="${1:?usage: offload-dolphin.sh <target dir>}"
-OUT="${BINARIES_DIR:?BINARIES_DIR is not set}"
+OUT="${BINARIES_DIR:?BINARIES_DIR is not set}/galla"
 READELF="${READELF:?READELF is not set}"
 MKSQ="${MKSQUASHFS:-mksquashfs}"
 S="$OUT/dolphin-bundle"

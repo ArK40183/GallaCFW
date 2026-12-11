@@ -6,7 +6,7 @@ mkdir -p "$t/lib" "$t/roms/cores"
 touch "$t/lib/snes9x_libretro.so" "$t/lib/fceumm_libretro.so" "$t/roms/cores/snes9x2010_libretro.so"
 printf 'snes|Super Nintendo|SNES|snes9x_libretro.so|.sfc\nnes|NES|NES|fceumm_libretro.so|.nes\n' >"$t/cores.conf"
 mkdir -p "$t/pack"
-export PACK_DIR="$t/pack"   # stands in for /mnt/GALLA/cores (built-in cores moved out of the initramfs)
+export PACK_DIR="$t/pack"   # stands in for ROMS:/galla/cores (built-in cores moved out of the initramfs)
 export CORE_DIR="$t/lib" ROMS="$t/roms" CORES_CONF="$t/cores.conf" CORELIST_CONF="$here/../src/corelist.conf"
 c="sh $here/../src/galla-coreinst"
 fail=0

@@ -3,10 +3,9 @@
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
 #   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]
-# dolphin.sqfs (optional) is the Triforce add-on; it replaces /dolphin.sqfs on the GALLA partition.
-# cores.tar (optional) holds the libretro cores that are not baked into the Image; they replace
-# the /cores folder on the GALLA partition. It replaces the kernel+initramfs ("Image") and the DTB on the GALLA boot
-# partition. The tar is validated first and the boot files are swapped in with
+# dolphin.sqfs (optional) is the Triforce add-on; it replaces ROMS:/galla/dolphin.sqfs.
+# cores.tar (optional) holds all offloaded libretro cores; they replace ROMS:/galla/cores.
+# Image and DTB are replaced on the GALLA boot partition. The tar is validated first and the boot files are swapped in with
 # copy-then-rename, so a bad tar or a failed copy leaves the old system intact.
 # The tar is always removed (applied) or renamed to update.tar.failed (rejected),
 # so a bad update can never boot-loop. Log: ROMS:/update/update.log
@@ -49,8 +48,9 @@ cleanup() {
 	# read-write; otherwise these are no-ops). Without this a failed copy left Image.new / DTB.new behind
 	# on the small boot partition and the next update then failed the free-space check.
 	if mountpoint -q "$BOOT"; then
-		rm -f "$BOOT/Image.new" "$BOOT/$DTB.new" "$BOOT/dolphin.sqfs.new" 2>/dev/null
-		rm -rf "$BOOT/cores.new" "$BOOT/cores.old" 2>/dev/null
+		rm -f "$BOOT/Image.new" "$BOOT/$DTB.new" 2>/dev/null
+		rm -rf "$ROMS/galla/cores.new" "$ROMS/galla/cores.old" 2>/dev/null
+		rm -f "$ROMS/galla/dolphin.sqfs.new" 2>/dev/null
 	fi
 	if [ "$BOOT_PRE" = 1 ]; then
 		sync
@@ -154,10 +154,14 @@ run() {
 		mount -t vfat -o noatime,flush,utf8,shortname=mixed "/dev/$pn" "$BOOT" 2>>"$LOG" || fail "cannot mount boot partition"
 	fi
 
-	# the old Image and cores stay until the new ones are proven, so both copies must fit at once
-	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB") + cores_b + dolphin_b) / 1024 + 2048 ))
+	# Boot partition only receives Image and DTB; emulator assets are staged on ROMS instead.
+	need=$(( ($(wc -c < "$STAGE/Image") + $(wc -c < "$STAGE/$DTB") ) / 1024 + 2048 ))
 	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
 	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
+	mkdir -p "$ROMS/galla" || fail "cannot access ROMS:/galla"
+	roms_need=$(( (cores_b + dolphin_b) / 1024 + 2048 ))
+	roms_have="$(df -k "$ROMS" | awk 'NR==2 {print $4}')"
+	[ -n "$roms_have" ] && [ "$roms_have" -ge "$roms_need" ] || fail "not enough room on ROMS partition (${roms_have:-?} KB free, need $roms_need KB)"
 
 	# 1) write new files next to the old ones, 2) prove they landed on the card, 3) rename over
 	cp "$STAGE/$DTB" "$BOOT/$DTB.new" || fail "copy of DTB failed"
@@ -175,18 +179,18 @@ run() {
 
 	# new cores go in beside the old folder first (cores.new), so a half-written set is never used
 	if [ -f "$STAGE/cores.tar" ]; then
-		rm -rf "$BOOT/cores.new"; mkdir -p "$BOOT/cores.new"
-		tar -xf "$STAGE/cores.tar" -C "$BOOT/cores.new" || { rm -rf "$BOOT/cores.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "could not extract cores (boot partition full?)"; }
+		rm -rf "$ROMS/galla/cores.new"; mkdir -p "$ROMS/galla/cores.new"
+		tar -xf "$STAGE/cores.tar" -C "$ROMS/galla/cores.new" || { rm -rf "$ROMS/galla/cores.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "could not extract cores (ROMS partition full?)"; }
 		sync
 	fi
 
 	# the Triforce add-on goes in beside the old one too, and is verified before it replaces it
 	if [ -f "$STAGE/dolphin.sqfs" ]; then
-		cp "$STAGE/dolphin.sqfs" "$BOOT/dolphin.sqfs.new" || { rm -f "$BOOT/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "copy of dolphin.sqfs failed (boot partition full?)"; }
+		cp "$STAGE/dolphin.sqfs" "$ROMS/galla/dolphin.sqfs.new" || { rm -f "$ROMS/galla/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "copy of dolphin.sqfs failed (ROMS partition full?)"; }
 		sync
 		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
-		if [ "$(sum_of "$BOOT/dolphin.sqfs.new")" != "$(sum_of "$STAGE/dolphin.sqfs")" ]; then
-			rm -f "$BOOT/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"
+		if [ "$(sum_of "$ROMS/galla/dolphin.sqfs.new")" != "$(sum_of "$STAGE/dolphin.sqfs")" ]; then
+			rm -f "$ROMS/galla/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"
 			fail "verification of dolphin.sqfs failed"
 		fi
 	fi
@@ -194,17 +198,17 @@ run() {
 	mv -f "$BOOT/$DTB.new" "$BOOT/$DTB" && sync &&
 	mv -f "$BOOT/Image.new" "$BOOT/Image" && sync || fail "could not put new files in place"
 
-	if [ -d "$BOOT/cores.new" ]; then
-		rm -rf "$BOOT/cores.old"
-		[ -d "$BOOT/cores" ] && mv "$BOOT/cores" "$BOOT/cores.old"
-		mv "$BOOT/cores.new" "$BOOT/cores" && sync || fail "could not put new cores in place"
-		rm -rf "$BOOT/cores.old"
+	if [ -d "$ROMS/galla/cores.new" ]; then
+		rm -rf "$ROMS/galla/cores.old"
+		[ -d "$ROMS/galla/cores" ] && mv "$ROMS/galla/cores" "$ROMS/galla/cores.old"
+		mv "$ROMS/galla/cores.new" "$ROMS/galla/cores" && sync || fail "could not put new cores in place"
+		rm -rf "$ROMS/galla/cores.old"
 		sync
 	fi
 
-	if [ -f "$BOOT/dolphin.sqfs.new" ]; then
+	if [ -f "$ROMS/galla/dolphin.sqfs.new" ]; then
 		umount /opt/dolphin 2>/dev/null
-		mv -f "$BOOT/dolphin.sqfs.new" "$BOOT/dolphin.sqfs" && sync || fail "could not put new dolphin.sqfs in place"
+		mv -f "$ROMS/galla/dolphin.sqfs.new" "$ROMS/galla/dolphin.sqfs" && sync || fail "could not put new dolphin.sqfs in place"
 	fi
 
 	new="$(cat "$STAGE/VERSION" 2>/dev/null)"

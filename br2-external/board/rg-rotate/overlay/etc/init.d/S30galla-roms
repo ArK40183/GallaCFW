@@ -39,14 +39,13 @@ find_boot() {
 	return 1
 }
 
-# The boot partition holds the kernel Image, the DTB and /cores: the libretro cores that are
-# not baked into the initramfs (see board/rg-rotate/offload-cores.sh). Mounted read-only so a
-# power cut cannot damage it; S35galla-update remounts it read-write only while applying an update.
+# The boot partition holds the kernel Image and DTB. A first-boot /galla staging directory
+# is migrated to ROMS:/galla below, then the boot partition is remounted read-only.
 mount_boot() {
 	bp="$(find_boot "$1")" || { echo "galla-roms: no GALLA boot partition on $1" > /dev/kmsg 2>/dev/null; return 0; }
 	mkdir -p "$BOOT"
 	mountpoint -q "$BOOT" && return 0
-	mount -t vfat -o ro,noatime,utf8,shortname=mixed "/dev/$bp" "$BOOT" 2>>/run/galla/boot-mount.log ||
+	mount -t vfat -o noatime,utf8,shortname=mixed "/dev/$bp" "$BOOT" 2>>/run/galla/boot-mount.log ||
 		echo "galla-roms: could not mount /dev/$bp on $BOOT (see boot-mount.log); cores on the boot partition are unavailable" > /dev/kmsg 2>/dev/null
 	return 0
 }
@@ -117,6 +116,26 @@ setup() {
 			return 0
 		fi
 	fi
+
+	# Migrate first-boot payloads from the temporary GALLA staging folder into the persistent
+	# ROMS:/galla folder. The boot partition is writable only during this one-time migration.
+	if [ -d "$BOOT/galla" ]; then
+		mkdir -p "$MNT/galla/cores" || { status "error: cannot create ROMS galla folder"; return 0; }
+		if [ -d "$BOOT/galla/cores" ]; then
+			for f in "$BOOT/galla/cores"/*_libretro.so; do
+				[ -f "$f" ] || continue
+				cp -f "$f" "$MNT/galla/cores/${f##*/}" || { status "error: core migration failed"; return 0; }
+			done
+		fi
+		if [ -f "$BOOT/galla/dolphin.sqfs" ]; then
+			cp -f "$BOOT/galla/dolphin.sqfs" "$MNT/galla/dolphin.sqfs.new" || { status "error: Dolphin migration failed"; return 0; }
+			mv -f "$MNT/galla/dolphin.sqfs.new" "$MNT/galla/dolphin.sqfs"
+		fi
+		sync
+		rm -rf "$BOOT/galla"
+		sync
+	fi
+	mount -o remount,ro "$BOOT" 2>/dev/null || true
 
 	# no fixed system folders: drop games anywhere under roms/, at any depth
 	mkdir -p "$MNT/roms" "$MNT/artwork"

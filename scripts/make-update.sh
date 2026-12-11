@@ -22,16 +22,16 @@ echo "$VERSION" > "$tmp/VERSION"
 members="Image $DTB VERSION"
 
 # Libretro cores that offload-cores.sh moved out of the initramfs: shipped as a flat cores.tar,
-# which the on-device updater unpacks into /cores on the GALLA partition.
-CORES="$IMAGES/cores"
+# which the on-device updater unpacks into ROMS:/galla/cores.
+CORES="$IMAGES/galla/cores"
 if ls "$CORES"/*_libretro.so >/dev/null 2>&1; then
 	(cd "$CORES" && tar --format=ustar --owner=0 --group=0 --numeric-owner -cf "$tmp/cores.tar" *_libretro.so)
 	members="$members cores.tar"
 fi
-# Dolphin + Triforce add-on (offload-dolphin.sh): shipped as-is, the updater puts it on the GALLA partition.
-# Opt-in (WITH_DOLPHIN=1): updaters older than this feature reject a tar with extra files ("tar has unexpected files").
-if [ "${WITH_DOLPHIN:-0}" = 1 ] && [ -f "$IMAGES/dolphin.sqfs" ]; then
-	cp "$IMAGES/dolphin.sqfs" "$tmp/dolphin.sqfs"
+# Dolphin + Triforce add-on (offload-dolphin.sh): shipped as-is, the updater puts it in ROMS:/galla/.
+# Include Dolphin automatically when it was built; current updater accepts this optional payload.
+if [ -f "$IMAGES/galla/dolphin.sqfs" ]; then
+	cp "$IMAGES/galla/dolphin.sqfs" "$tmp/dolphin.sqfs"
 	members="$members dolphin.sqfs"
 fi
 (cd "$tmp" && sha256sum $members > SHA256SUMS)

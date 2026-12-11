@@ -4,8 +4,8 @@
 # GallaOS runs from an initramfs that is embedded in the kernel Image, and U-Boot loads
 # that whole Image into RAM. Every libretro core put in /usr/lib/libretro makes the Image
 # bigger. This moves every core that is NOT listed in builtin-cores.txt out of the target
-# tree into $BINARIES_DIR/cores/, before the initramfs is packed. make-sdcard.sh then
-# copies that folder to the GALLA partition (/cores/) and make-update.sh ships it in
+# tree into $BINARIES_DIR/galla/cores/, before the initramfs is packed. make-sdcard.sh then
+# stages that folder for first-boot migration into ROMS:/galla/cores/ and make-update.sh ships it in
 # update.tar; at run time galla-coreinst looks there too.
 #
 # With builtin-cores.txt intentionally empty, every libretro core is offloaded.
@@ -13,7 +13,7 @@
 set -eu
 
 TARGET_DIR="${1:?usage: offload-cores.sh <target dir>}"
-OUT="${BINARIES_DIR:?BINARIES_DIR is not set}/cores"
+OUT="${BINARIES_DIR:?BINARIES_DIR is not set}/galla/cores"
 KEEP="$(dirname "$0")/builtin-cores.txt"
 SRC="$TARGET_DIR/usr/lib/libretro"
 
@@ -67,4 +67,4 @@ kb_out="$(du -sk "$OUT" | cut -f1)"
 count=0
 for f in "$OUT"/*_libretro.so; do [ -f "$f" ] && count=$((count + 1)); done
 echo "offload-cores: moved $moved core(s); verified zero cores remain in initramfs"
-echo "offload-cores: initramfs has ${kb_in} KiB of cores, GALLA partition gets ${kb_out} KiB ($count files)"
+echo "offload-cores: initramfs has ${kb_in} KiB of cores, ROMS payload gets ${kb_out} KiB ($count files)"

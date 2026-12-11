@@ -12,14 +12,14 @@
 #
 # Where cores live (searched in this order):
 #   CORE_DIR  /usr/lib/libretro   inside the initramfs: only the few cores listed in board/rg-rotate/builtin-cores.txt
-#   PACK_DIR  /mnt/GALLA/cores    the rest of the built-in cores, shipped on the boot partition (keeps the Image small)
+#   PACK_DIR  /mnt/ROMS/galla/cores    built-in cores shipped on the ROMS partition (keeps the Image small)
 #   SD        ROMS:/galla/cores   cores the user installed
 # A "built-in" core is any core named in cores.conf, wherever it lives.
 #
 # Files: /etc/galla/cores.conf (built-in core per system), /etc/galla/corelist.conf (alternatives: dir|file|name),
 # ROMS:/galla/core-defaults (dir|file). Paths can be overridden for tests: CORE_DIR, PACK_DIR, ROMS, CORES_CONF, CORELIST_CONF.
 CORE_DIR=${CORE_DIR:-/usr/lib/libretro}
-PACK_DIR=${PACK_DIR:-/mnt/GALLA/cores}
+PACK_DIR=${PACK_DIR:-/mnt/ROMS/galla/cores}
 ROMS=${ROMS:-/mnt/ROMS}
 CORES_CONF=${CORES_CONF:-/etc/galla/cores.conf}
 CORELIST_CONF=${CORELIST_CONF:-/etc/galla/corelist.conf}
@@ -137,7 +137,7 @@ cmd_default() {
 	if [ -n "$def" ] && p="$(find_core "$def")"; then echo "$p"; return 0; fi
 	while IFS='|' read -r dir _ _ core _; do
 		if [ "$dir" = "$1" ] && [ -n "$core" ]; then
-			# a built-in core is in the initramfs or on the boot partition; if it is in neither, still name the
+			# a built-in core is in the initramfs or ROMS:/galla/cores; if it is in neither, still name the
 			# initramfs path so the launcher can say which file it looked for
 			find_core "$core" || echo "$CORE_DIR/$core"
 			return 0

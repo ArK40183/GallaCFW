@@ -3,7 +3,7 @@
 #
 # Dolphin has no KMS/GBM window system, so it runs inside cage (a one-window Wayland compositor on DRM) with the Qt
 # frontend in batch mode (-b -e). Mainline Dolphin switches to Triforce mode by itself when it sees a Triforce game.
-# Dolphin, cage and Qt are not in the initramfs: they live in dolphin.sqfs (GALLA partition, or ROMS:/galla/dolphin.sqfs)
+# Dolphin, cage and Qt are not in the initramfs: they live in ROMS:/galla/dolphin.sqfs
 # which is loop-mounted at /opt/dolphin.
 # Everything Dolphin saves (config, memory cards, shader cache, states) is in ROMS:/galla/dolphin, editable from a PC.
 # Menu + Select quits the game (galla-quitwatch). Log of the last run: ROMS:/galla/triforce-last.log.
@@ -25,16 +25,16 @@ die() { echo "$*" >>"$LOG"; fin; sleep 4; exit 1; }
 # --- the Dolphin bundle
 if [ ! -x "$B/bin/dolphin-emu" ]; then
 	mkdir -p "$B"
-	for s in /mnt/GALLA/dolphin.sqfs "$ROMS/galla/dolphin.sqfs"; do
+	for s in "$ROMS/galla/dolphin.sqfs"; do
 		[ -f "$s" ] || continue
 		mount -t squashfs -o loop,ro "$s" "$B" 2>>"$LOG" && break
 	done
 fi
 if [ ! -x "$B/bin/dolphin-emu" ]; then
 	{ echo "GALLA mounted: $(mountpoint -q /mnt/GALLA && echo yes || echo no); ROMS mounted: $(mountpoint -q "$ROMS" && echo yes || echo no)"
-	  ls -l /mnt/GALLA/dolphin.sqfs "$ROMS/galla/dolphin.sqfs" 2>&1; } >>"$LOG"
+	  ls -l "$ROMS/galla/dolphin.sqfs" 2>&1; } >>"$LOG"
 fi
-[ -x "$B/bin/dolphin-emu" ] || die "Triforce needs dolphin.sqfs on the GALLA partition or at ROMS:/galla/dolphin.sqfs"
+[ -x "$B/bin/dolphin-emu" ] || die "Triforce needs ROMS:/galla/dolphin.sqfs"
 
 # --- Dolphin's data directory (Sys: DSP/GC files, game settings, icons, translations)
 # Dolphin looks for it at the path compiled into it, /usr/share/dolphin-emu. offload-dolphin.sh moved that folder into the

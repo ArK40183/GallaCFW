@@ -189,9 +189,9 @@ while :; do
 			sed -i -e 's/^menu_show_load_core = .*/menu_show_load_core = "true"/' \
 				-e 's/^menu_show_configurations = .*/menu_show_configurations = "true"/' "$cfg"
 			# RetroArch's "Load Core" list reads one folder: gather the cores from the initramfs, the boot partition
-			# (/mnt/GALLA/cores) and the ones installed on the card into /run/galla/libretro (built-in wins on a clash)
+			# (ROMS:/galla/cores) and the ones installed on the card into /run/galla/libretro (built-in wins on a clash)
 			farm=/run/galla/libretro; rm -rf "$farm"; mkdir -p "$farm"
-			for d in "$CORE_DIR" /mnt/GALLA/cores /mnt/ROMS/galla/cores; do
+			for d in "$CORE_DIR" /mnt/ROMS/galla/cores; do
 				for f in "$d"/*_libretro.so; do
 					[ -f "$f" ] && [ ! -e "$farm/${f##*/}" ] && ln -s "$f" "$farm/${f##*/}"
 				done

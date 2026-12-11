@@ -24,12 +24,13 @@ DTBFILE="$(find "$IMAGES" -name "$DTB" | head -n1)"
 [ -f "$KERNEL" ]  || { echo "missing $KERNEL" >&2; exit 1; }
 [ -f "$DTBFILE" ] || { echo "missing $DTB under $IMAGES" >&2; exit 1; }
 
-# Libretro cores that offload-cores.sh moved out of the initramfs go on the boot partition as /cores
-# (the Image only carries the few cores in builtin-cores.txt, so it stays small).
-CORES_DIR="$IMAGES/cores"
+# Offloaded runtime assets are staged in GALLA:/galla only for first boot. S30galla-roms
+# migrates them to the writable ROMS partition and removes the staging copy.
+GALLA_DIR="$IMAGES/galla"
+CORES_DIR="$GALLA_DIR/cores"
 HAVE_CORES=0
 ls "$CORES_DIR"/*_libretro.so >/dev/null 2>&1 && HAVE_CORES=1
-DOLPHIN_SQFS="$IMAGES/dolphin.sqfs"
+DOLPHIN_SQFS="$GALLA_DIR/dolphin.sqfs"
 HAVE_DOLPHIN=0; dolphin_kb=0
 [ -f "$DOLPHIN_SQFS" ] && { HAVE_DOLPHIN=1; dolphin_kb=$(( $(stat -c %s "$DOLPHIN_SQFS") / 1024 + 1 )); }
 payload_kb=$(( ($(stat -c %s "$KERNEL") + $(stat -c %s "$DTBFILE")) / 1024 ))
@@ -40,7 +41,7 @@ if [ -z "$BOOT_MB" ]; then
 	BOOT_MB=$(( (2 * payload_kb + dolphin_kb) / 1024 + 64 ))
 	[ "$BOOT_MB" -ge 256 ] || BOOT_MB=256
 fi
-echo "Image: $(( $(stat -c %s "$KERNEL") / 1024 )) KiB, cores on boot partition: $([ "$HAVE_CORES" = 1 ] && du -sk "$CORES_DIR" | cut -f1 || echo 0) KiB, boot partition: ${BOOT_MB} MiB"
+echo "Image: $(( $(stat -c %s "$KERNEL") / 1024 )) KiB, first-boot ROMS payload: $([ "$HAVE_CORES" = 1 ] && du -sk "$CORES_DIR" | cut -f1 || echo 0) KiB cores + $dolphin_kb KiB Dolphin, staging boot partition: ${BOOT_MB} MiB"
 
 # Boot chain (RG Rotate, custom SPL flashed once to the eMMC):
 #   SPL -> U-Boot from the GPT partition named "uboot" on the SD card
@@ -89,13 +90,16 @@ CONF
 mmd   -i "$tmp/boot.img" ::/extlinux
 mcopy -i "$tmp/boot.img" "$KERNEL"             ::/Image
 mcopy -i "$tmp/boot.img" "$DTBFILE"            "::/$DTB"
+if [ "$HAVE_CORES" = 1 ] || [ "$HAVE_DOLPHIN" = 1 ]; then
+	mmd -i "$tmp/boot.img" ::/galla
+fi
 if [ "$HAVE_CORES" = 1 ]; then
-	mmd   -i "$tmp/boot.img" ::/cores
-	mcopy -i "$tmp/boot.img" "$CORES_DIR"/*_libretro.so ::/cores/
+	mmd -i "$tmp/boot.img" ::/galla/cores
+	mcopy -i "$tmp/boot.img" "$CORES_DIR"/*_libretro.so ::/galla/cores/
 fi
 mcopy -i "$tmp/boot.img" "$tmp/extlinux.conf"  ::/extlinux/extlinux.conf
-# Dolphin + Triforce add-on (see board/rg-rotate/offload-dolphin.sh); not part of update.tar
-[ "$HAVE_DOLPHIN" = 1 ] && mcopy -i "$tmp/boot.img" "$DOLPHIN_SQFS" ::/dolphin.sqfs
+# Dolphin is staged only so first boot can migrate it to ROMS:/galla.
+[ "$HAVE_DOLPHIN" = 1 ] && mcopy -i "$tmp/boot.img" "$DOLPHIN_SQFS" ::/galla/dolphin.sqfs
 
 truncate -s "$((TOTAL * MiB))" "$OUT"
 {
