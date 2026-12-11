@@ -156,6 +156,9 @@ jobs:
           path: .ccache
           key: br-ccache-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}
 
+      - name: Verify the display driver is in the kernel
+        run: bash scripts/check-display.sh "$PWD/out"
+
       - name: Verify exec bits in the initramfs
         run: |
           zcat out/images/rootfs.cpio.gz | cpio -itv 2>/dev/null | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-' | tee perms.txt
