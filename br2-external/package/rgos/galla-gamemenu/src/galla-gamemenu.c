@@ -989,7 +989,7 @@ static int scan_pads(struct pollfd *p, int count)
 		if (known_pad(count, path)) continue;
 		if ((fd = open(path, O_RDONLY | O_NONBLOCK)) < 0) continue;
 		if (!is_pad(fd)) { close(fd); continue; }
-		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+		ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);   /* -1: the kernel does not NUL-terminate a truncated name */
 		fprintf(stderr, "pad on %s (%s)\n", path, name);
 		snprintf(pad_path[count], sizeof(pad_path[count]), "%s", path);
 		p[count].fd = fd;
