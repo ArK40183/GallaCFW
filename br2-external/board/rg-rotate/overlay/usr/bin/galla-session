@@ -426,6 +426,22 @@ SHEOF
 				fi
 				;;
 		esac
+		# Per-core settings chosen in Configuration > Emulators (A on a system): ROMS:/galla/core-options/<core>.cfg holds
+		# `key = "value"` lines. They are merged over the option file picked above (a copy in /run/galla, so the profile files
+		# on the card stay as they are) and win over it; a setting left on "Default" is simply not in the file.
+		cb="${core##*/}"; uopt="/mnt/ROMS/galla/core-options/${cb%.so}.cfg"
+		if [ -n "$cb" ] && [ -s "$uopt" ]; then
+			eff=/run/galla/core-options.cfg
+			base="$(sed -n 's/^core_options_path = "\(.*\)"$/\1/p' "$cfg" | head -n 1)"
+			if [ -n "$base" ] && [ -f "$base" ]; then cp "$base" "$eff" 2>/dev/null; else : >"$eff"; fi
+			while IFS= read -r l || [ -n "$l" ]; do
+				k="${l%% =*}"
+				case "$k" in ''|'#'*|*[!A-Za-z0-9_.-]*) continue ;; esac
+				sed -i "/^$k[ =]/d" "$eff"
+				printf '%s\n' "$l" >>"$eff"
+			done <"$uopt"
+			cfg_set core_options_path "$eff"
+		fi
 		# Live volume buttons: galla-volkeys sends commands to RetroArch's stdin through this FIFO.
 		echo 'stdin_cmd_enable = "true"' >>"$cfg"
 		rm -f /run/galla/ra.cmd; mkfifo /run/galla/ra.cmd
