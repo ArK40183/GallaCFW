@@ -83,14 +83,15 @@ int main(void)
 	}
 	if (!count) { fprintf(stderr, "no input device has volume keys\n"); return 1; }
 
-	while (poll(p, count, -1) > 0)
+	int alive = count;
+	while (alive > 0 && poll(p, count, -1) > 0)
 		for (int i = 0; i < count; i++) {
 			struct input_event e;
-			if (p[i].revents & (POLLERR | POLLHUP)) { p[i].fd = -1; continue; }
+			if (p[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { close(p[i].fd); p[i].fd = -1; alive--; continue; }
 			if (!(p[i].revents & POLLIN) || read(p[i].fd, &e, sizeof(e)) != sizeof(e)) continue;
 			if (e.type != EV_KEY || !e.value) continue;
 			if (e.code == KEY_VOLUMEUP) step(1);
 			if (e.code == KEY_VOLUMEDOWN) step(-1);
 		}
-	return 0;
+	return alive > 0 ? 0 : 1;   /* every volume-key device vanished: exit so init can restart us */
 }
