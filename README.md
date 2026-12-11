@@ -2,7 +2,6 @@
 
 ---
 
-
 GallaOS is a minimal Buildroot-based Linux emulation CFW for the Anbernic RG Rotate (Unisoc UMS512/T618). GallaOS is a community driven project that aims for the best Linux emulation experience possible on the Anbernic RG Rotate while remaining customisable, feature filled and easy to use.
 
 Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd) (branch `rg-rotate`,
@@ -290,3 +289,7 @@ GallaOS's own code (launcher, splash/watchdog, session scripts, Buildroot packag
 **Configuration > Connectivity** has the Wi-Fi controls: **Wi-Fi** (on/off, remembered across boots), **Network** and **IP address** (live status), **Join network** (scans, pick a network with A, type the password on the on-screen keyboard; X rescans) and **Forget network**. Open networks join without a password. In the password keyboard Select = shift, **Y = symbols page**, X = delete, Start = join.
 
 It is a thin layer over `wpa_supplicant` + `udhcpc`, driven by `/usr/bin/galla-wifi` (`status|on|off|scan|connect|forget`) and started at boot by `S36galla-wifi`. The saved network and the on/off flag live on the card in `ROMS:/galla/wpa_supplicant.conf` and `ROMS:/galla/wifi`. The interface is assumed to be `wlan0`; it needs the Unisoc WCN Wi-Fi driver from the kernel tree plus the firmware already in the overlay (`wcnmodem.bin`, `sprd/wifi_board_config*.ini`). If the driver does not create `wlan0` the page shows "No chip found".
+
+### Bluetooth
+
+Configuration > Bluetooth has an on/off switch, the connected device, **Paired devices** (A connects / disconnects, X forgets) and **Add device** (scans for a few seconds, A pairs; no PIN, so game pads, most keyboards and mice). It is a thin layer over BlueZ, driven by `/usr/bin/galla-bluetooth` (`status|on|off|boot|restore|save|scan|list|pair|connect|disconnect|forget`) and started at boot by `S37galla-bluetooth`. The on/off flag is `ROMS:/galla/bluetooth` and the pairings are kept in `ROMS:/galla/bluetooth.tar` (FAT cannot hold BlueZ's `AA:BB:...` folder names). The kernel tree's Unisoc WCN Bluetooth driver must register `hci0`; if the chip is a UART instead, put the `hciattach` arguments in `ROMS:/galla/bt-hciattach`. With no adapter the page shows "No adapter found".

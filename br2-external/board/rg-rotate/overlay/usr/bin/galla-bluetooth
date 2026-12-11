@@ -1,0 +1,210 @@
+#!/bin/sh
+# galla-bluetooth: Bluetooth control for the launcher (Configuration > Bluetooth).
+#   status             one line: state<TAB>connected-count<TAB>name of a connected device   (state: nodev|off|on)
+#   on | off           power the adapter on/off (remembered across boots)
+#   boot               init script, in the background: wait for the adapter, start bluetoothd, power on if it was on
+#   restore | save     copy the pairings (BlueZ's /var/lib/bluetooth) from / to the card
+#   scan               discover for a few seconds; write unpaired devices to /run/galla/bt-scan
+#   list               write the paired devices to /run/galla/bt-paired
+#                      (both files: mac<TAB>paired<TAB>connected<TAB>name)
+#   pair <mac>         pair, trust and connect (no PIN: game pads, most keyboards and mice)
+#   connect <mac> | disconnect <mac> | forget <mac>      (these refresh /run/galla/bt-paired too)
+# Exit codes: 0 ok, 1 no adapter / Bluetooth off, 2 bad address, 3 pairing failed, 4 paired but not connected,
+#             5 connect/disconnect/forget failed.
+# Settings live on the card: ROMS:/galla/bluetooth (1/0) and ROMS:/galla/bluetooth.tar (the pairings). The pairings
+# are kept in a tar because BlueZ names its folders after addresses (AA:BB:...) and FAT does not allow ':' in names.
+GDIR=/mnt/ROMS/galla
+FLAG=$GDIR/bluetooth
+TAR=$GDIR/bluetooth.tar
+LIB=/var/lib/bluetooth
+RUN=/run/galla
+SCAN=$RUN/bt-scan
+PAIRED=$RUN/bt-paired
+mkdir -p "$RUN" 2>/dev/null
+
+ctl() { bluetoothctl "$@" 2>/dev/null; }
+have_hci() { ls /sys/class/bluetooth 2>/dev/null | grep -q '^hci'; }
+running() { pidof bluetoothd >/dev/null 2>&1; }
+powered() { ctl show | grep -q 'Powered: yes'; }
+valid_mac() { echo "$1" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; }
+
+bluetoothd_bin() {
+	for p in /usr/libexec/bluetooth/bluetoothd /usr/sbin/bluetoothd /usr/bin/bluetoothd; do
+		[ -x "$p" ] && { echo "$p"; return 0; }
+	done
+	return 1
+}
+
+unblock() {                                  # clear the soft rfkill switch of every Bluetooth radio
+	for r in /sys/class/rfkill/rfkill*; do
+		[ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] && echo 0 > "$r/soft" 2>/dev/null
+	done
+}
+
+# Most kernels register hci0 themselves. If this one exposes the chip as a UART instead, attach it with hciattach:
+# ROMS:/galla/bt-hciattach can hold the exact arguments (e.g. "/dev/ttyBT0 any 3000000 flow"), else common nodes are tried.
+attach_uart() {
+	command -v hciattach >/dev/null 2>&1 || return 1
+	if [ -s "$GDIR/bt-hciattach" ]; then
+		# shellcheck disable=SC2046
+		hciattach $(head -n 1 "$GDIR/bt-hciattach") >/dev/null 2>&1
+		return
+	fi
+	for t in /dev/ttyBT0 /dev/sttybt0; do
+		[ -c "$t" ] && { hciattach "$t" any 115200 flow >/dev/null 2>&1; return; }
+	done
+	return 1
+}
+
+wait_hci() {                                 # the driver may still be loading its firmware
+	for i in $(seq 1 15); do have_hci && return 0; sleep 1; done
+	pidof hciattach >/dev/null 2>&1 || attach_uart
+	for i in $(seq 1 10); do have_hci && return 0; sleep 1; done
+	return 1
+}
+
+start_daemon() {
+	running && return 0
+	pidof dbus-daemon >/dev/null 2>&1 || { [ -x /etc/init.d/S30dbus ] && /etc/init.d/S30dbus start >/dev/null 2>&1; }
+	b=$(bluetoothd_bin) || return 1
+	"$b" >/dev/null 2>&1 &
+	for i in 1 2 3 4 5 6 7 8; do ctl list | grep -q '^Controller' && return 0; sleep 1; done
+	running
+}
+
+start() {
+	unblock
+	wait_hci || return 1
+	unblock                                  # the radio's rfkill entry may only appear with hci0
+	start_daemon || return 1
+	ctl power on >/dev/null
+	ctl pairable on >/dev/null
+	for i in 1 2 3 4 5; do powered && return 0; sleep 1; done
+	return 1
+}
+
+save() {
+	[ -d "$LIB" ] && [ -d "$GDIR" ] || return 0
+	tar -cf "$TAR.tmp" -C "${LIB%/*}" "${LIB##*/}" 2>/dev/null && mv "$TAR.tmp" "$TAR"
+	rm -f "$TAR.tmp" 2>/dev/null
+	sync
+}
+
+# mac -> "mac<TAB>paired<TAB>connected<TAB>name"
+dev_line() {
+	ctl info "$1" | awk -v m="$1" '
+		/^[ \t]*Name: /  { sub(/^[ \t]*Name: /, "");  n = $0 }
+		/^[ \t]*Alias: / { sub(/^[ \t]*Alias: /, ""); a = $0 }
+		/^[ \t]*Paired: yes/    { p = 1 }
+		/^[ \t]*Connected: yes/ { c = 1 }
+		END { if (n == "") n = a; gsub(/[\t\r\n]/, " ", n); printf "%s\t%d\t%d\t%s\n", m, p, c, n }'
+}
+
+all_macs() { ctl devices | awk '/^Device /{ print $2 }'; }
+
+# write the paired devices, connected ones first
+write_paired() {
+	for m in $(all_macs); do dev_line "$m"; done | awk -F'\t' '$2 == 1' | sort -t"$(printf '\t')" -k3,3r -k4,4 > "$PAIRED.tmp"
+	mv "$PAIRED.tmp" "$PAIRED"
+}
+
+is_yes() { ctl info "$1" | grep -q "$2: yes"; }
+
+mac_arg() {
+	valid_mac "$1" || exit 2
+	running && powered || exit 1
+}
+
+case "$1" in
+status)
+	have_hci || { printf 'nodev\t0\t\n'; exit 0; }
+	if ! running || ! powered; then printf 'off\t0\t\n'; exit 0; fi
+	n=0; name=
+	for m in $(all_macs); do
+		l=$(dev_line "$m")
+		[ "$(echo "$l" | cut -f3)" = 1 ] || continue
+		n=$((n + 1))
+		[ -n "$name" ] || name=$(echo "$l" | cut -f4)
+	done
+	printf 'on\t%d\t%s\n' "$n" "$name"
+	;;
+on)
+	mkdir -p "$GDIR"; echo 1 > "$FLAG"
+	start || exit 1
+	;;
+off)
+	mkdir -p "$GDIR"; echo 0 > "$FLAG"
+	running && ctl power off >/dev/null
+	save
+	exit 0
+	;;
+boot)
+	[ "$(cat "$FLAG" 2>/dev/null)" = 1 ] || { have_hci && start_daemon; exit 0; }
+	start
+	exit 0
+	;;
+restore)
+	running && exit 0                        # never swap the keys under a running bluetoothd
+	if [ -f "$TAR" ]; then
+		rm -rf "$LIB"; mkdir -p "${LIB%/*}"
+		tar -xf "$TAR" -C "${LIB%/*}" 2>/dev/null
+	fi
+	mkdir -p "$LIB"; chmod 700 "$LIB" 2>/dev/null
+	;;
+save)
+	save
+	;;
+scan)
+	running && powered || exit 1
+	ctl --timeout 10 scan on >/dev/null
+	for m in $(all_macs); do dev_line "$m"; done | awk -F'\t' '
+		$2 == 0 && $4 != "" && $4 !~ /^([0-9A-Fa-f][0-9A-Fa-f][-:]){5}[0-9A-Fa-f][0-9A-Fa-f]$/' | sort -t"$(printf '\t')" -k4,4 > "$SCAN.tmp"
+	mv "$SCAN.tmp" "$SCAN"
+	;;
+list)
+	running || { : > "$PAIRED"; exit 1; }
+	write_paired
+	;;
+pair)
+	mac_arg "$2"
+	is_yes "$2" Paired || {
+		ctl info "$2" | grep -q '^Device' || ctl --timeout 8 scan on >/dev/null   # BlueZ drops unpaired devices it has not seen lately
+		ctl --timeout 30 pair "$2" >/dev/null
+	}
+	is_yes "$2" Paired || exit 3
+	ctl trust "$2" >/dev/null
+	save
+	is_yes "$2" Connected || ctl --timeout 15 connect "$2" >/dev/null
+	for i in $(seq 1 10); do is_yes "$2" Connected && { save; write_paired; exit 0; }; sleep 1; done
+	write_paired
+	exit 4
+	;;
+connect)
+	mac_arg "$2"
+	ctl --timeout 15 connect "$2" >/dev/null
+	ok=5
+	for i in $(seq 1 10); do is_yes "$2" Connected && { ok=0; break; }; sleep 1; done
+	write_paired
+	exit $ok
+	;;
+disconnect)
+	mac_arg "$2"
+	ctl disconnect "$2" >/dev/null
+	write_paired
+	is_yes "$2" Connected && exit 5
+	exit 0
+	;;
+forget)
+	valid_mac "$2" || exit 2
+	running || exit 1
+	ctl remove "$2" >/dev/null
+	save
+	write_paired
+	is_yes "$2" Paired && exit 5
+	exit 0
+	;;
+*)
+	echo "usage: galla-bluetooth status|on|off|boot|restore|save|scan|list|pair|connect|disconnect|forget [mac]" >&2
+	exit 1
+	;;
+esac

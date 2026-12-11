@@ -67,6 +67,11 @@
 #endif
 #define WIFI_REQ    "/run/galla/wifi-req"        /* SSID + password handed to `galla-wifi connect` (0600, deleted by it) */
 #define WIFI_SCAN   "/run/galla/wifi-scan"
+#ifndef BT_BIN
+#define BT_BIN      "/usr/bin/galla-bluetooth"   /* Configuration > Bluetooth: on/off, scan, pair, connect (see that script) */
+#endif
+#define BT_SCAN     "/run/galla/bt-scan"         /* mac<TAB>paired<TAB>connected<TAB>name, written by `galla-bluetooth scan` */
+#define BT_PAIRED   "/run/galla/bt-paired"       /* same format, written by `list`, `connect`, `pair`, ... */
 #ifndef COREINST_BIN
 #define COREINST_BIN "/usr/bin/galla-coreinst"   /* package galla-coreinst: does the actual listing/installing */
 #endif
@@ -2120,7 +2125,7 @@ static void draw_footer(const Hint *h, int n)
 enum {
 	S_MAIN, S_GAMES, S_FAVS, S_HIST, S_APPS,
 	S_INFO, S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_CREDITS, S_THIRD,
-	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI, S_COREOPTS
+	S_CONFIG, S_CFGPAGE, S_BIOS, S_TZ, S_BROWSE, S_COREINST, S_WIFI, S_COREOPTS, S_BTLIST
 };
 
 typedef struct { char label[192]; char value[112]; int ref; } Item;
@@ -2171,9 +2176,12 @@ static const char *INFO_LABEL[NINFO] = {
 static const int INFO_TARGET[NINFO] = {
 	S_ACTIVITY, S_SHOTS, S_SPACE, S_TESTER, S_DETAILS, S_BIOS, S_CREDITS, -1, S_THIRD
 };
-static const char *CONFIG_LABEL[7] = {
-	"General Settings", "Customisation", "Connectivity", "Emulators", "Power", "Storage", "Backup"
+#define NCFG 8
+#define CFG_BT 7                                       /* group index of Bluetooth (shown after Connectivity) */
+static const char *CONFIG_LABEL[NCFG] = {
+	"General Settings", "Customisation", "Connectivity", "Emulators", "Power", "Storage", "Backup", "Bluetooth"
 };
+static const int CONFIG_ORDER[NCFG] = { 0, 1, 2, CFG_BT, 3, 4, 5, 6 };   /* display order; the numbers stay as the pages know them */
 
 static Item *add_item(const char *label, const char *value, int ref)
 {
@@ -2218,6 +2226,7 @@ static const char *screen_title(void)
 	case S_CFGPAGE:  return CONFIG_LABEL[ctx];
 	case S_TZ:       return "Timezone";
 	case S_WIFI:     return "Wi-Fi Networks";
+	case S_BTLIST:   return ctx ? "Add Device" : "Paired Devices";
 	case S_COREOPTS: return copt_cname;
 	case S_BROWSE: {
 		const char *sl = bdepth ? strrchr(bdir, '/') : NULL;
@@ -2240,6 +2249,7 @@ static const char *screen_empty(void)
 	case S_BIOS:     return "No BIOS files needed";
 	case S_COREINST: return "No cores listed";
 	case S_WIFI:     return "No networks found - X to rescan";
+	case S_BTLIST:   return ctx ? "No devices found - X to rescan" : "No paired devices";
 	case S_COREOPTS: return "No settings for this core";
 	}
 	return "Nothing to show";
@@ -2383,7 +2393,9 @@ static int coreinst_run(const char *cmd, const char *a, const char *b)
 
 /* ------------------------------------------------------------ Wi-Fi (Configuration > Connectivity) */
 
-enum { WK_NONE, WK_SCAN, WK_CONNECT, WK_ON, WK_OFF, WK_FORGET, WK_CORE };
+enum { WK_NONE, WK_SCAN, WK_CONNECT, WK_ON, WK_OFF, WK_FORGET, WK_CORE,
+       WK_BTON, WK_BTOFF, WK_BTSCAN, WK_BTLIST, WK_BTPAIR, WK_BTCONN, WK_BTDISC, WK_BTFORGET };
+#define WK_IS_BT(k) ((k) >= WK_BTON)
 typedef struct { char ssid[40]; int sig, secure; } WNet;
 static WNet wnets[48];
 static int nwnets;
@@ -2468,6 +2480,107 @@ static void wifi_connect(const char *ssid, const char *pass)
 	wifi_spawn(WK_CONNECT, "connect");
 }
 
+/* ------------------------------------------------------------ Bluetooth (Configuration > Bluetooth) */
+
+typedef struct { char mac[18]; int paired, conn; char name[48]; } BDev;
+static BDev bdevs[48];
+static int nbdevs;
+static char bst[8] = "off", bname[48];                /* galla-bluetooth status: nodev|off|on, a connected device */
+static int bcount;
+static char bpend_mac[18], bpend[48];                 /* device being paired / connected */
+
+static void bt_status_read(void)
+{
+	char ln[160];
+	FILE *f = popen(BT_BIN " status", "r");
+	bst[0] = bname[0] = 0; bcount = 0;
+	if (f) {
+		if (fgets(ln, sizeof(ln), f)) {
+			char *t1, *t2;
+			ln[strcspn(ln, "\r\n")] = 0;
+			t1 = strchr(ln, '\t');
+			if (t1) { *t1++ = 0; t2 = strchr(t1, '\t'); if (t2) { *t2++ = 0; snprintf(bname, sizeof(bname), "%s", t2); } bcount = atoi(t1); }
+			snprintf(bst, sizeof(bst), "%s", ln);
+		}
+		pclose(f);
+	}
+	if (!bst[0]) snprintf(bst, sizeof(bst), "nodev");
+}
+
+static void bt_load(const char *path)
+{
+	char ln[200];
+	FILE *f = fopen(path, "r");
+	nbdevs = 0;
+	if (!f) return;
+	while (nbdevs < (int)(sizeof(bdevs) / sizeof(bdevs[0])) && fgets(ln, sizeof(ln), f)) {
+		char *t1 = strchr(ln, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL, *t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
+		if (!t3 || t1 - ln != 17) continue;
+		*t1 = *t2 = *t3 = 0;
+		t3++;
+		t3[strcspn(t3, "\r\n")] = 0;
+		snprintf(bdevs[nbdevs].mac, sizeof(bdevs[nbdevs].mac), "%s", ln);
+		bdevs[nbdevs].paired = atoi(t1 + 1);
+		bdevs[nbdevs].conn = atoi(t2 + 1);
+		snprintf(bdevs[nbdevs].name, sizeof(bdevs[nbdevs].name), "%s", t3[0] ? t3 : ln);
+		nbdevs++;
+	}
+	fclose(f);
+}
+
+/* run `galla-bluetooth <cmd> [mac]` in the background (shares the Wi-Fi job slot, so only one job runs at a time) */
+static void bt_spawn(int kind, const char *cmd, const char *mac)
+{
+	if (wpid) return;
+	pid_t p = fork();
+	if (p == 0) {
+		int nul = open("/dev/null", O_RDWR);
+		if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+		if (mac) execl(BT_BIN, "galla-bluetooth", cmd, mac, (char *)NULL);
+		else execl(BT_BIN, "galla-bluetooth", cmd, (char *)NULL);
+		_exit(127);
+	}
+	if (p > 0) { wpid = p; wkind = kind; }
+	else show_notice("Bluetooth", "Could not start", "the Bluetooth helper", "");
+}
+
+/* a finished Bluetooth job: show the result (called from wifi_reap) */
+static void bt_reaped(int st)
+{
+	char b[64];
+	snprintf(b, sizeof(b), "%.47s", bpend);
+	switch (wkind) {
+	case WK_BTON:
+		if (st) show_notice("Bluetooth", "No Bluetooth adapter", "found, or its driver", "did not load");
+		break;
+	case WK_BTSCAN:
+		bt_load(BT_SCAN);
+		if (scr == S_BTLIST && ctx == 1) { build(); if (!nbdevs && st) show_notice("Bluetooth", "Scan failed", "Is Bluetooth on and", "the adapter found?"); }
+		break;
+	case WK_BTLIST:
+		bt_load(BT_PAIRED);
+		if (scr == S_BTLIST && ctx == 0) { int keep = sel; build(); sel = keep < nitems ? keep : 0; }
+		break;
+	case WK_BTPAIR:
+		if (!st) { show_notice("Bluetooth", "Paired and connected", b, ""); if (scr == S_BTLIST) go_back(); }
+		else if (st == 4) { show_notice("Bluetooth", "Paired, but not", "connected. Press A on", "it in Paired Devices"); if (scr == S_BTLIST) go_back(); }
+		else if (st == 3) show_notice("Bluetooth", "Pairing failed", "Put the device in", "pairing mode, retry");
+		else show_notice("Bluetooth", "Could not pair", "Is Bluetooth turned on?", "");
+		break;
+	case WK_BTCONN:
+		if (!st) show_notice("Bluetooth", "Connected to", b, "");
+		else show_notice("Bluetooth", "Could not connect", "Is it on and in range?", "");
+		break;
+	case WK_BTDISC:
+		if (st) show_notice("Bluetooth", "Could not disconnect", b, "");
+		break;
+	case WK_BTFORGET:
+		if (st) show_notice("Bluetooth", "Could not forget", b, "");
+		break;
+	}
+	if (scr == S_BTLIST && ctx == 0 && wkind != WK_BTLIST) bt_spawn(WK_BTLIST, "list", NULL);   /* refresh the paired list after a change */
+}
+
 /* called every frame: collect a finished job and show its result */
 static void wifi_reap(void)
 {
@@ -2477,6 +2590,11 @@ static void wifi_reap(void)
 	wpid = 0;
 	st = WIFEXITED(st) ? WEXITSTATUS(st) : 255;
 	wst_next = 0;
+	if (WK_IS_BT(wkind)) {
+		bt_reaped(st);
+		if (scr == S_CFGPAGE && ctx == CFG_BT) { int keep = sel; bt_status_read(); build(); sel = keep < nitems ? keep : 0; }
+		return;
+	}
 	if (wkind == WK_SCAN) {
 		wifi_scan_load();
 		if (scr == S_WIFI) { build(); if (!nwnets && st) show_notice("Wi-Fi", "Scan failed", "Is Wi-Fi on and the", "chip detected?"); }
@@ -2921,8 +3039,8 @@ static void build(void)
 		break;
 	}
 	case S_CONFIG:
-		for (int i = 0; i < 7; i++) add_item(CONFIG_LABEL[i], "", i);
-		add_item("Check for updates", "", 7);
+		for (int i = 0; i < NCFG; i++) add_item(CONFIG_LABEL[CONFIG_ORDER[i]], "", CONFIG_ORDER[i]);
+		add_item("Check for updates", "", 8);
 		break;
 	case S_CFGPAGE:
 		if (ctx == 0) {                              /* General Settings */
@@ -2957,6 +3075,16 @@ static void build(void)
 			if (conn && wip[0]) add_item("IP address", wip, 4);
 			add_item("Join network", "", 2);
 			add_item("Forget network", "", 3);
+		} else if (ctx == CFG_BT) {                  /* Bluetooth */
+			int on = !strcmp(bst, "on");
+			add_item("Bluetooth", !strcmp(bst, "nodev") ? "No adapter found" : on ? "On" : "Off", 0);
+			if (on) {
+				if (bcount > 1) snprintf(buf, sizeof(buf), "%s +%d", bname, bcount - 1);
+				else snprintf(buf, sizeof(buf), "%s", bcount ? bname : "None");
+				add_item("Connected", buf, 1);
+			}
+			add_item("Paired devices", "", 2);
+			add_item("Add device", "", 3);
 		} else if (ctx == 3) {                       /* Emulators: every supported system and the core it runs */
 			load_corerows();
 			for (int i = 0; i < nsys; i++) {
@@ -2975,6 +3103,10 @@ static void build(void)
 			snprintf(buf, sizeof(buf), "%s %d%%", wnets[i].secure ? "Secured" : "Open", clampi(2 * (wnets[i].sig + 100), 0, 100));
 			add_item(wnets[i].ssid, buf, i);
 		}
+		break;
+	case S_BTLIST:
+		for (int i = 0; i < nbdevs; i++)
+			add_item(bdevs[i].name, ctx ? "Not paired" : bdevs[i].conn ? "Connected" : "Paired", i);
 		break;
 	case S_TZ: {
 		char cur[TZLEN];
@@ -3486,14 +3618,15 @@ static void draw_busy(void)
 {
 	const int dw = 168, dh = 56;
 	int x = (LW - dw) / 2, y = (LH - dh) / 2 - 6, dots = (int)((SDL_GetTicks() / 400) % 4);
-	static const char *const MSG[] = { "", "Scanning", "Connecting", "Turning Wi-Fi on", "Turning Wi-Fi off", "Forgetting network", "Downloading core" };
+	static const char *const MSG[] = { "", "Scanning", "Connecting", "Turning Wi-Fi on", "Turning Wi-Fi off", "Forgetting network", "Downloading core",
+		"Turning Bluetooth on", "Turning Bluetooth off", "Looking for devices", "Loading devices", "Pairing", "Connecting", "Disconnecting", "Forgetting device" };
 	char b[48];
 	rect_a(0, 0, LW, LH, K_BLACK, 170);
 	pshadow(x, y, dw, dh, 160);
 	pbox(x, y, dw, dh, K_REDD, K_WHITE);
 	rect(x + 3, y + 3, dw - 6, 1, K_REDM);
 	snprintf(b, sizeof(b), "%s%.*s", MSG[wkind], dots, "...");
-	text("Wi-Fi", 1, K_WHITE, LW / 2, y + 12, T_C | T_BOLD, 255);
+	text(WK_IS_BT(wkind) ? "Bluetooth" : "Wi-Fi", 1, K_WHITE, LW / 2, y + 12, T_C | T_BOLD, 255);
 	text(b, 1, K_DIM, LW / 2, y + 32, T_C, 255);
 }
 
@@ -3775,6 +3908,37 @@ static void wifi_cfg_ok(int ref)
 	} else if (ref == 3) wifi_spawn(WK_FORGET, "forget");
 }
 
+static void bt_cfg_ok(int ref)
+{
+	int on = !strcmp(bst, "on");
+	if (ref == 0) bt_spawn(on || !strcmp(bst, "nodev") ? WK_BTOFF : WK_BTON, on || !strcmp(bst, "nodev") ? "off" : "on", NULL);
+	else if (ref == 2 || ref == 3) {
+		if (!on) { show_notice("Bluetooth", "Turn Bluetooth on first", "", ""); return; }
+		nbdevs = 0;
+		enter(S_BTLIST, ref == 3);
+		if (ref == 3) bt_spawn(WK_BTSCAN, "scan", NULL); else bt_spawn(WK_BTLIST, "list", NULL);
+	}
+}
+
+/* A on a device: pair it (Add device) or connect / disconnect it (Paired devices) */
+static void bt_pick(int i)
+{
+	if (i < 0 || i >= nbdevs) return;
+	snprintf(bpend_mac, sizeof(bpend_mac), "%s", bdevs[i].mac);
+	snprintf(bpend, sizeof(bpend), "%s", bdevs[i].name);
+	if (ctx) bt_spawn(WK_BTPAIR, "pair", bpend_mac);
+	else if (bdevs[i].conn) bt_spawn(WK_BTDISC, "disconnect", bpend_mac);
+	else bt_spawn(WK_BTCONN, "connect", bpend_mac);
+}
+
+static void bt_forget(int i)
+{
+	if (i < 0 || i >= nbdevs) return;
+	snprintf(bpend_mac, sizeof(bpend_mac), "%s", bdevs[i].mac);
+	snprintf(bpend, sizeof(bpend), "%s", bdevs[i].name);
+	bt_spawn(WK_BTFORGET, "forget", bpend_mac);
+}
+
 /* -------------------------------------------------------------- frame */
 
 static void draw_frame(float dt, float t, Uint32 now, float fade)
@@ -3788,7 +3952,7 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 	draw_background(dt, t);
 	draw_header(scr == S_MAIN ? "GALLA" : screen_title(), scr == S_MAIN);
 
-	switch (scr == S_CFGPAGE && ctx <= 3 ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
+	switch (scr == S_CFGPAGE && (ctx <= 3 || ctx == CFG_BT) ? -1 : scr) {   /* -1: pages with settings are lists, drawn by default: */
 	case S_MAIN: {
 		Hint h[] = { { "A", "Select" } };
 		draw_main(dt, now);
@@ -3835,6 +3999,14 @@ static void draw_frame(float dt, float t, Uint32 now, float fade)
 			h[n].glyph = ">"; h[n++].label = "Next";
 			h[n].glyph = "B"; h[n++].label = "Back";
 			h[n].glyph = "X"; h[n++].label = "Reset";
+			draw_list(dt, now);
+			draw_footer(h, n);
+			break;
+		}
+		if (scr == S_BTLIST) {
+			h[n].glyph = "A"; h[n++].label = ctx ? "Pair" : nitems && bdevs[items[sel].ref].conn ? "Disconnect" : "Connect";
+			h[n].glyph = "B"; h[n++].label = "Back";
+			h[n].glyph = "X"; h[n++].label = ctx ? "Rescan" : "Forget";
 			draw_list(dt, now);
 			draw_footer(h, n);
 			break;
@@ -3941,10 +4113,13 @@ static void handle_ok(int *quit)
 		if (INFO_TARGET[items[sel].ref] < 0) { *quit = 2; break; }   /* reload frontend */
 		enter(INFO_TARGET[items[sel].ref], 0);
 		break;
-	case S_CONFIG: if (nitems) { if (items[sel].ref == 7) update_start_check(); else enter(S_CFGPAGE, items[sel].ref); } break;
+	case S_CONFIG: if (nitems) { if (items[sel].ref == 8) update_start_check(); else enter(S_CFGPAGE, items[sel].ref); } break;
 	case S_WIFI:
 		if (!nitems) break;
 		wifi_pick(items[sel].ref);
+		break;
+	case S_BTLIST:
+		if (nitems) bt_pick(items[sel].ref);
 		break;
 	case S_COREOPTS:
 		copt_adjust(1);
@@ -3952,6 +4127,7 @@ static void handle_ok(int *quit)
 	case S_CFGPAGE:
 		if (ctx == 3 && nitems) { emu_open(items[sel].ref); break; }
 		if (ctx == 2 && nitems) { wifi_cfg_ok(items[sel].ref); break; }
+		if (ctx == CFG_BT && nitems) { bt_cfg_ok(items[sel].ref); break; }
 		if (ctx > 1 || !nitems) break;
 		if (ctx == 1) { custom_step(items[sel].ref, 1); build(); }
 		else if (items[sel].ref == 0) enter(S_TZ, 0);
@@ -4250,6 +4426,10 @@ int main(void)
 				else if (act == A_RIGHT && nitems) sel = (int)fminf(nitems - 1, sel + (LIST_VIS - 1));
 				else if (act == A_OK) handle_ok(&quit);
 				else if (act == A_BACK) { if (!(scr == S_BROWSE && browse_up())) go_back(); }
+				else if (act == A_X && scr == S_BTLIST) {
+					if (ctx) { nbdevs = 0; build(); bt_spawn(WK_BTSCAN, "scan", NULL); }
+					else if (nitems) bt_forget(items[sel].ref);
+				}
 				else if (act == A_X && scr == S_WIFI) { nwnets = 0; build(); wifi_spawn(WK_SCAN, "scan"); }
 				else if (act == A_X && scr == S_COREINST && nitems) {
 					int keep = sel;
@@ -4268,6 +4448,14 @@ int main(void)
 
 		wifi_reap();
 		if (update_dialog) update_poll();
+		if (scr == S_CFGPAGE && ctx == CFG_BT && !wpid && now >= wst_next) {   /* keep the Bluetooth status current */
+			char o[sizeof(bst) + sizeof(bname) + 16], n2[sizeof(o)];
+			snprintf(o, sizeof(o), "%s|%d|%s", bst, bcount, bname);
+			bt_status_read();
+			wst_next = now + 2000;
+			snprintf(n2, sizeof(n2), "%s|%d|%s", bst, bcount, bname);
+			if (strcmp(o, n2) || !nitems) { int keep = sel; build(); sel = keep < nitems ? keep : 0; }
+		}
 		if (scr == S_CFGPAGE && ctx == 2 && !wpid && now >= wst_next) {   /* keep the Wi-Fi status current */
 			char o[sizeof(wst) + sizeof(wssid) + sizeof(wip)];
 			snprintf(o, sizeof(o), "%s|%s|%s", wst, wssid, wip);
