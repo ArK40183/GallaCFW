@@ -86,7 +86,8 @@ INI
 
 # --- audio: Dolphin's ALSA output opens "default"; point it at the card galla-audio-prep picked (as RetroArch gets)
 adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
-[ -n "$adev" ] && printf 'pcm.!default { type plug slave.pcm "%s" }\n' "$adev" >/root/.asoundrc
+# galla-audio-prep prints "default" when there is no sound card; pointing "default" at itself would loop, so skip it then
+case "$adev" in ''|default) ;; *) printf 'pcm.!default { type plug slave.pcm "%s" }\n' "$adev" >/root/.asoundrc ;; esac
 
 # --- environment
 export XDG_RUNTIME_DIR=/run/galla

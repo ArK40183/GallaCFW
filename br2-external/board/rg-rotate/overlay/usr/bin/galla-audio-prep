@@ -49,6 +49,9 @@ if [ -z "$GALLA_PROC_ASOUND" ] && command -v amixer >/dev/null 2>&1; then
 		cur = id; name = tolower(nm); next }
 	  if (cur != "" && $0 ~ /type=BOOLEAN,access=[^ ,]*w/) {
 		id = cur; cur = ""
+		# the route from the playback PCM we hand out (pcm0 = FE_ST_NORMAL_AP01) to the codec. Its name has none of the words
+		# below, but while it is off the card refuses to open at all (EINVAL), so it has to be switched on explicitly
+		if (name == "s_normal_ap01_p_codec switch") { print id, "on"; next }
 		if (name ~ /capture|record|mic|adc|(^| )in( |$)|input|loop|bypass|sidetone|test|debug|voice|call|(^| )bt( |$)|bluetooth|(^| )fm( |$)|mute all/) next
 		if (name !~ /speaker|spk|ear|headphone|headset|(^| )hp[lr]?( |$)|line ?out|(^| )pa( |$)|(^| )amp( |$)|(^| )dac( |$)|playback|output|(^| )out( |$)/) next
 		if (name ~ /mute$/) print id, "off"

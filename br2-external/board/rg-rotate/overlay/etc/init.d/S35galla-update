@@ -45,9 +45,14 @@ find_part() {
 cleanup() {
 	rm -rf "$STAGE"
 	rm -f "$UPD/.list" "$UPD/.names" "$UPD/.clist" "$UPD/.cnames"
-	if [ "$BOOT_PRE" = 1 ]; then
+	# Drop any half-written staging files from a failed update (rw only if we got as far as mounting it
+	# read-write; otherwise these are no-ops). Without this a failed copy left Image.new / DTB.new behind
+	# on the small boot partition and the next update then failed the free-space check.
+	if mountpoint -q "$BOOT"; then
+		rm -f "$BOOT/Image.new" "$BOOT/$DTB.new" "$BOOT/dolphin.sqfs.new" 2>/dev/null
 		rm -rf "$BOOT/cores.new" "$BOOT/cores.old" 2>/dev/null
-		rm -f "$BOOT/dolphin.sqfs.new" 2>/dev/null
+	fi
+	if [ "$BOOT_PRE" = 1 ]; then
 		sync
 		mount -o remount,ro "$BOOT" 2>/dev/null
 	else

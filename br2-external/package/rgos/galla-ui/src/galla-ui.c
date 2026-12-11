@@ -306,14 +306,18 @@ static void clean_title(const char *stem, char *out, size_t n)
 {
 	size_t j = 0;
 	int depth = 0;
+
+	/* tags can leave stray blanks ("[T+Eng] Game", "Super (U) Mario"): drop leading ones and squeeze runs to one */
 	for (const char *p = stem; *p && j + 1 < n; p++) {
 		if (*p == '(' || *p == '[') { depth++; continue; }
 		if (*p == ')' || *p == ']') { if (depth) depth--; continue; }
 		if (depth) continue;
-		out[j++] = (*p == '_') ? ' ' : *p;
+		char c = (*p == '_' || *p == '\t') ? ' ' : *p;
+		if (c == ' ' && (j == 0 || out[j - 1] == ' ')) continue;
+		out[j++] = c;
 	}
 	out[j] = 0;
-	while (j > 0 && isspace((unsigned char)out[j - 1])) out[--j] = 0;
+	while (j > 0 && out[j - 1] == ' ') out[--j] = 0;
 	if (!j) snprintf(out, n, "%s", stem);
 }
 

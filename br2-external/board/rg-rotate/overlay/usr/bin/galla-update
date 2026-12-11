@@ -25,7 +25,11 @@ version_newer() {
         if(apre==bpre) exit 1;
         if(apre=="" && bpre!="") exit 0;  # remote stable is newer than installed prerelease
         if(apre!="" && bpre=="") exit 1;  # remote prerelease is older than installed stable
-        exit(apre>bpre?0:1);
+        # compare prerelease tags like rc2 vs rc10 by name, then by trailing number (plain string compare says rc10 < rc2)
+        match(apre, /[0-9]+$/); an = RSTART ? substr(apre, RSTART) + 0 : 0; ap = RSTART ? substr(apre, 1, RSTART - 1) : apre;
+        match(bpre, /[0-9]+$/); bn = RSTART ? substr(bpre, RSTART) + 0 : 0; bp = RSTART ? substr(bpre, 1, RSTART - 1) : bpre;
+        if(ap!=bp) exit(ap>bp?0:1);
+        exit(an>bn?0:1);
     }'
 }
 
