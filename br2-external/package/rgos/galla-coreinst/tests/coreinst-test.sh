@@ -61,6 +61,17 @@ if [ -f "$repo_cores" ]; then
 		if ! grep -q "^$dir|" "$repo_cores"; then echo "FAIL orphan core catalog system: $dir"; fail=1; fi
 	done < "$here/../src/corelist.conf"
 fi
+# Configuration > Emulators settings catalog (coreopts.conf): four fields per line, plain option keys, and every core it
+# names must be one the installer can list (a built-in core in cores.conf or an alternative in corelist.conf).
+repo_opts="$here/../../../../board/rg-rotate/overlay/etc/galla/coreopts.conf"
+if [ -f "$repo_opts" ] && [ -f "$repo_cores" ]; then
+	while IFS='|' read -r ocore okey olabel ovals extra; do
+		case "$ocore" in ''|'#'*) continue ;; esac
+		if [ -n "$extra" ] || [ -z "$okey" ] || [ -z "$olabel" ] || [ -z "$ovals" ]; then echo "FAIL coreopts.conf malformed line: $ocore|$okey"; fail=1; continue; fi
+		case "$okey" in *[!A-Za-z0-9_.-]*) echo "FAIL coreopts.conf bad key: $okey"; fail=1 ;; esac
+		if ! grep -q "|$ocore|" "$repo_cores" && ! grep -q "|$ocore|" "$here/../src/corelist.conf"; then echo "FAIL coreopts.conf names an unknown core: $ocore"; fail=1; fi
+	done < "$repo_opts"
+fi
 if command -v curl >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
 	mkdir -p "$t/srv"
 	python3 -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('nestopia_libretro.so','x'); z.close()" "$t/srv/nestopia_libretro.so.zip"
