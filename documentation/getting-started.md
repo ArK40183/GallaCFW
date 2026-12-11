@@ -1,0 +1,63 @@
+# Getting started
+
+This guide covers building an image, writing it to an SD card, boot requirements,
+and updating an existing installation.
+
+## Build
+
+Push to `main`, open a PR, or run **Actions > Build GallaOS** (enter a GallaOS version such as `0.4`; the kernel repo/ref are optional inputs). Push a tag like `v0.1` to publish a release. The workflow fails with `Buildroot did not accept: <option>` if `galla_defconfig` contains an option the Buildroot version doesn't know.
+
+Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`. Builds are stamped `<version>-<date>-<commit>` into `/etc/galla-release`.
+
+Native Linux / WSL build (Ubuntu or Debian recommended):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
+  libncurses-dev cpio unzip rsync file wget curl git python3 perl \
+  mtools dosfstools fdisk device-tree-compiler
+
+# From the repository root; the first build downloads Buildroot and can take
+# a while. Subsequent builds reuse ./dl, ./out and the compiler cache.
+GALLA_VERSION=0.4 JOBS="$(nproc)" ./build.sh
+```
+
+`build.sh` follows the same Buildroot configuration, kernel repository/ref,
+release stamping, checks and artifact assembly as the GitHub Actions workflow.
+It downloads the default RG Rotate DHTB U-Boot automatically. To use a local
+image or override build inputs:
+
+```bash
+UBOOT_IMG=/path/to/uboot_dhtb.img GALLA_VERSION=0.5 ./build.sh
+KERNEL_REPO=https://example.com/linux.git KERNEL_REF=my-branch ./build.sh
+./build.sh --help
+```
+
+The finished files are written to `artifacts/` (`galla-sdcard.img.gz`,
+`update.tar`, kernel, DTB, initramfs and `SHA256SUMS`). The build requires
+several GB of free disk space; allow substantially more for Buildroot downloads,
+intermediate objects and the compiler cache. WSL2 is supported; build inside
+the Linux filesystem (for example `~/src/GallaOS`), not under `/mnt/c`, for
+better filesystem performance. Do not run the build with `sudo`.
+
+## Boot it
+
+```bash
+gunzip galla-sdcard.img.gz
+sudo dd if=galla-sdcard.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+GPT layout: p1 = 16 MiB raw `uboot` slot, p2 = 256 MiB FAT32 `GALLA` (bootable: `/Image`, DTB, `/extlinux/extlinux.conf`); `ROMS` is created in the free space on first boot. **U-Boot scans `mmc 1:2`, so `GALLA` must stay partition 2.**
+
+The stock SPL never boots from the SD card, so you need a custom SPL on the eMMC (one-time, e.g. beebono's SPL flasher or GammaOS Nano 1.4+) and a `uboot` partition on the card. `make-sdcard.sh` refuses to build without `UBOOT_IMG` (CI downloads one via the `uboot_url` input). An empty `uboot` partition hangs the device. `ALLOW_NO_UBOOT=1` skips it, only useful if your eMMC U-Boot already scans the SD card.
+
+## Updating
+
+Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally). It replaces the kernel + OS (`Image`) and DTB on the `GALLA` partition. Two ways to apply it:
+
+- **Over Wi-Fi:** connect in **Configuration > Connectivity**, then pick **Configuration > Check for updates**. The launcher asks GitHub for the newest release (prereleases are included and marked) and offers it if it is newer than the running build. Accepting downloads `update.tar` to `ROMS:/update/`, checks that it holds the expected files, and reboots into the update. This is done by `/usr/bin/galla-update` (`check` / `install`).
+- **From a PC:** copy `update.tar` to `ROMS:/update/update.tar` and reboot.
+
+Either way, a progress bar shows under the logo on the next boot, then the device reboots itself.
+
+The tar holds `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. `S35galla-update` rejects anything else, verifies checksums, needs enough free space and a battery of 25%+ (or charging), and swaps files in atomically. A rejected tar becomes `update.tar.failed`; the reason is in `ROMS:/update/update.log`. U-Boot, the SPL and ROMS are never touched. The running build is shown under Information > Device Details.

@@ -1,0 +1,26 @@
+# Customization and connectivity
+
+## Shaders
+
+Pick one under **Configuration > Customisation > Shader** (Left/Right or A), or cycle them from the in-game menu. Built in: Off, LCD grid and DMG (Game Boy).
+
+Shaders are found automatically, with nothing to register:
+
+- **On the SD card:** drop a `.glsl` (single pass) or a `.glslp` preset, plus any files it uses, into `ROMS:/galla/shaders/`. A bare `.glsl` gets a single-pass preset generated for it. A card shader with the same name as a built-in one replaces it.
+- **In the source tree:** put the same files in `br2-external/board/rg-rotate/overlay/usr/share/galla/shaders/`.
+
+The menu name is the file name (`my-shader.glsl` shows as "My shader"). To set a nicer one, put `// galla-name: My Shader` in the first lines of the `.glsl`. Shaders must be GLSL ES 1.00 (see `lcd-grid.glsl` for the layout). At game start `galla-session` copies both folders into `/run/galla/shaders`, which RetroArch cycles through.
+
+## Boot logo
+
+`galla-display` draws the default logo (the launcher's red/black gradient with **GALLA**). To use your own, add a binary PPM (`P6`, 8-bit, ideally 240x240 or 720x720, under ~1.7 MB) at `br2-external/board/rg-rotate/overlay/usr/share/galla/bootlogo.ppm`. Keep the bottom edge free for the update progress bar. Preview the default with `br2-external/package/galla/galla-display/tests/preview.sh <outdir>`.
+
+## Wi-Fi
+
+**Configuration > Connectivity** has the Wi-Fi controls: **Wi-Fi** (on/off, remembered across boots), **Network** and **IP address** (live status), **Join network** (scans, pick a network with A, type the password on the on-screen keyboard; X rescans) and **Forget network**. Open networks join without a password. In the password keyboard Select = shift, **Y = symbols page**, X = delete, Start = join.
+
+It is a thin layer over `wpa_supplicant` + `udhcpc`, driven by `/usr/bin/galla-wifi` (`status|on|off|scan|connect|forget`) and started at boot by `S36galla-wifi`. The saved network and the on/off flag live on the card in `ROMS:/galla/wpa_supplicant.conf` and `ROMS:/galla/wifi`. The interface is assumed to be `wlan0`; it needs the Unisoc WCN Wi-Fi driver from the kernel tree plus the firmware already in the overlay (`wcnmodem.bin`, `sprd/wifi_board_config*.ini`). If the driver does not create `wlan0` the page shows "No chip found".
+
+### Bluetooth
+
+Configuration > Bluetooth has an on/off switch, the connected device, **Paired devices** (A connects / disconnects, X forgets) and **Add device** (scans for a few seconds, A pairs; no PIN, so game pads, most keyboards and mice). It is a thin layer over BlueZ, driven by `/usr/bin/galla-bluetooth` (`status|on|off|boot|restore|save|scan|list|pair|connect|disconnect|forget`) and started at boot by `S37galla-bluetooth`. The on/off flag is `ROMS:/galla/bluetooth` and the pairings are kept in `ROMS:/galla/bluetooth.tar` (FAT cannot hold BlueZ's `AA:BB:...` folder names). The kernel tree's Unisoc WCN Bluetooth driver must register `hci0`; if the chip is a UART instead, put the `hciattach` arguments in `ROMS:/galla/bt-hciattach`. With no adapter the page shows "No adapter found".
