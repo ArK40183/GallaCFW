@@ -32,7 +32,8 @@ static int open_pad(void)
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
 		int fd = open(path, O_RDONLY | O_NONBLOCK);
 		if (fd < 0) continue;
-		if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) > 0 && !strcmp(name, "galla-serialpad")) {
+		memset(name, 0, sizeof(name));   /* the kernel does not NUL-terminate a truncated name, so keep the last byte 0 */
+		if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) > 0 && !strcmp(name, "galla-serialpad")) {
 			if (fallback >= 0) close(fallback);
 			return fd;
 		}
