@@ -60,6 +60,7 @@ int main(int argc, char **argv)
 			if (ev.code == BTN_MODE) menu = ev.value;
 			if (ev.code == BTN_SELECT) sel = ev.value;
 			if (menu && sel) {
+				fprintf(stderr, "galla-quitwatch: Menu+Select held, sending SIGTERM to %d\n", (int)pid);
 				kill(pid, SIGTERM);
 				for (int i = 0; i < 20 && !(kill(pid, 0) < 0 && errno == ESRCH); i++) usleep(100000);
 				kill(pid, SIGKILL);
