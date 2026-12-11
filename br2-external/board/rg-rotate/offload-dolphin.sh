@@ -17,6 +17,8 @@ rm -rf "$S"; mkdir -p "$S/bin" "$S/lib" "$S/share" "$S/plugins"
 mv "$T/usr/bin/dolphin-emu" "$S/bin/"
 [ -x "$T/usr/bin/cage" ] && mv "$T/usr/bin/cage" "$S/bin/"
 [ -d "$T/usr/share/dolphin-emu" ] && mv "$T/usr/share/dolphin-emu" "$S/share/"
+# keyboard layouts for cage (wlroots needs them or it cannot create an XKB context); galla-triforce sets XKB_CONFIG_ROOT
+[ -d "$T/usr/share/X11/xkb" ] && { mkdir -p "$S/share"; mv "$T/usr/share/X11/xkb" "$S/share/xkb"; }
 for d in usr/lib/qt6/plugins usr/plugins usr/lib/plugins; do
 	[ -d "$T/$d" ] && { cp -a "$T/$d/." "$S/plugins/"; rm -rf "$T/$d"; }
 done

@@ -22,7 +22,7 @@ GALLA_DOLPHIN_LICENSE = GPL-2.0+
 GALLA_DOLPHIN_LICENSE_FILES = COPYING
 GALLA_DOLPHIN_SUPPORTS_IN_SOURCE_BUILD = NO
 GALLA_DOLPHIN_DEPENDENCIES = host-pkgconf host-squashfs libgles libegl qt6base qt6svg qt6wayland dbus \
-	wayland cage alsa-lib libevdev udev zlib pugixml
+	wayland cage alsa-lib libevdev udev zlib pugixml xkeyboard-config
 
 GALLA_DOLPHIN_CONF_OPTS = \
 	-DBUILD_SHARED_LIBS=OFF \

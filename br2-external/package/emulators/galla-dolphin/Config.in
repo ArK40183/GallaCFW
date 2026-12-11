@@ -19,6 +19,7 @@ config BR2_PACKAGE_GALLA_DOLPHIN
 	select BR2_PACKAGE_LIBEVDEV
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_PUGIXML
+	select BR2_PACKAGE_XKEYBOARD_CONFIG
 	help
 	  Standalone Dolphin (mainline 2609b, which carries crediar's Triforce
 	  support) plus the cage kiosk compositor it renders in. Built for the

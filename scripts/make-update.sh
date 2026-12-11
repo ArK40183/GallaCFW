@@ -29,7 +29,8 @@ if ls "$CORES"/*_libretro.so >/dev/null 2>&1; then
 	members="$members cores.tar"
 fi
 # Dolphin + Triforce add-on (offload-dolphin.sh): shipped as-is, the updater puts it on the GALLA partition.
-if [ -f "$IMAGES/dolphin.sqfs" ]; then
+# Opt-in (WITH_DOLPHIN=1): updaters older than this feature reject a tar with extra files ("tar has unexpected files").
+if [ "${WITH_DOLPHIN:-0}" = 1 ] && [ -f "$IMAGES/dolphin.sqfs" ]; then
 	cp "$IMAGES/dolphin.sqfs" "$tmp/dolphin.sqfs"
 	members="$members dolphin.sqfs"
 fi

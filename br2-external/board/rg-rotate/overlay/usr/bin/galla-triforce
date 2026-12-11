@@ -74,7 +74,11 @@ adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
 # --- environment
 export XDG_RUNTIME_DIR=/run/galla
 export LD_LIBRARY_PATH="$B/lib"
-export QT_PLUGIN_PATH="$B/plugins" QT_QPA_PLATFORM=wayland
+export QT_PLUGIN_PATH="$B/plugins"
+# Dolphin overwrites QT_QPA_PLATFORM with xcb whenever it contains "wayland" (and the build has no xcb plugin), so the
+# platform is chosen with Qt's own -platform argument instead (see DQT below); that one Dolphin cannot override.
+export LC_ALL=C.UTF-8 LANG=C.UTF-8
+export XKB_CONFIG_ROOT="$B/share/xkb"
 export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
 export WLR_BACKENDS=drm,libinput WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=gles2 LIBSEAT_BACKEND=builtin
 rn="$(ls /dev/dri/renderD* 2>/dev/null | head -n 1)"; [ -n "$rn" ] && export WLR_RENDER_DRM_DEVICE="$rn"
@@ -112,9 +116,9 @@ run_once() {   # <mesa choice>
 	esac
 	echo "== try $1 ($(date '+%T' 2>/dev/null))" >>"$LOG"
 	if [ "$setup" = 1 ]; then
-		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -u "$U" >>"$LOG" 2>&1 &
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -u "$U" >>"$LOG" 2>&1 &
 	else
-		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -b -e "$rom" -u "$U" >>"$LOG" 2>&1 &
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -b -e "$rom" -u "$U" >>"$LOG" 2>&1 &
 	fi
 	cp=$!
 	/usr/bin/galla-quitwatch "$cp" 2>>"$LOG" &
