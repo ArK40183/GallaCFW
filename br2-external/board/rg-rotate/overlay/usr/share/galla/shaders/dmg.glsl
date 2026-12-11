@@ -12,6 +12,7 @@
 #pragma parameter SHADOW "Dot shadow opacity" 0.55 0.0 1.0 0.05
 #pragma parameter SHADOW_OFFSET "Shadow offset (source pixels)" 0.33 0.0 0.8 0.01
 #pragma parameter BRIGHTNESS "Screen light" 1.00 0.6 1.4 0.05
+#pragma parameter SATURATION "Colour strength (1 = full, 0 = grey)" 0.55 0.0 1.0 0.05
 
 #if defined(VERTEX)
 
@@ -47,6 +48,7 @@ uniform float GRID_WIDTH;
 uniform float SHADOW;
 uniform float SHADOW_OFFSET;
 uniform float BRIGHTNESS;
+uniform float SATURATION;
 #else
 #define PALETTE 0.0
 #define QUANTIZE 1.0
@@ -56,6 +58,7 @@ uniform float BRIGHTNESS;
 #define SHADOW 0.55
 #define SHADOW_OFFSET 0.33
 #define BRIGHTNESS 1.00
+#define SATURATION 0.55
 #endif
 
 // Darkness 0..1 of a source texel (0 = lightest shade, 1 = darkest), by cell index; the cell centre avoids any filtering.
@@ -107,6 +110,9 @@ void main()
 	float a = inkAt(px, gap, soft);
 	col = mix(col, ink, a);
 
+	// The raw backplate/ink colours are very vivid (a photo of the panel looks neon yellow): pull them toward grey.
+	float lum = dot(col, vec3(0.299, 0.587, 0.114));
+	col = mix(vec3(lum), col, SATURATION);
 	gl_FragColor = vec4(clamp(col * BRIGHTNESS, 0.0, 1.0), 1.0);
 }
 
