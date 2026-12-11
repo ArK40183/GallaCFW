@@ -99,6 +99,8 @@ case "$pick" in
 	''|default|user) [ -n "$alt" ] && tries="default $alt" ;;
 	*) tries="$pick" ;;
 esac
+# last resort when every GPU path dies at once: software GL (slow, but it shows whether the GPU path is the problem)
+case "$tries" in *software*) ;; *) tries="$tries software" ;; esac
 
 # --- game-time CPU governor, restored afterwards
 : >/run/galla/gov.saved
@@ -107,6 +109,26 @@ for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
 	echo "$g $(cat "$g" 2>/dev/null)" >>/run/galla/gov.saved
 	echo performance >"$g" 2>/dev/null
 done
+
+# Dolphin hides everything below "notice" by default, so a game it refuses to boot leaves no trace. Turn its console log
+# up (and enable the log types that carry boot / disc / video errors) for this run; -C overrides the saved config without
+# touching it. Unknown names are ignored.
+DLOG="-C Logger.Options.Verbosity=4 -C Logger.Options.WriteToConsole=True -C Logger.Options.WriteToFile=False"
+for lt in MASTER_LOG BOOT CORE COMMON VIDEO OSREPORT OSREPORT_HLE DISCIO DVDINTERFACE EXPANSIONINTERFACE SERIALINTERFACE \
+	GDB_STUB IOS IOS_FS IOS_DI IOS_NET IOS_SD IOS_SSL IOS_USB IOS_WC24 IOS_WFS IOS_ES TRIFORCE; do
+	DLOG="$DLOG -C Logger.Logs.$lt=True"
+done
+
+# One-off facts a PC needs to see why Dolphin dies silently: libraries the bundle cannot resolve, the Qt platform plugin.
+{ echo "== bundle"; ls "$B/plugins/platforms" 2>&1 | head -5
+  if command -v ldd >/dev/null 2>&1; then
+	echo "== unresolved libraries (dolphin-emu, cage)"
+	for f in "$B/bin/dolphin-emu" "$B/bin/cage"; do LD_LIBRARY_PATH="$B/lib" ldd "$f" 2>&1 | grep -i "not found"; done
+  fi
+  echo "== game: $rom ($(ls -l "$rom" 2>/dev/null | awk '{print $5}') bytes)"
+  [ -f "$rom" ] && echo "   header: $(dd if="$rom" bs=1 count=6 2>/dev/null | tr -c 'A-Za-z0-9' '.')"
+  echo "== dri nodes"; ls -l /dev/dri 2>&1
+} >>"$LOG" 2>&1
 
 run_once() {   # <mesa choice>
 	case "$1" in
@@ -118,13 +140,15 @@ run_once() {   # <mesa choice>
 	if [ "$setup" = 1 ]; then
 		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -u "$U" >>"$LOG" 2>&1 &
 	else
-		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -b -e "$rom" -u "$U" >>"$LOG" 2>&1 &
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -b -e "$rom" -u "$U" $DLOG >>"$LOG" 2>&1 &
 	fi
 	cp=$!
 	/usr/bin/galla-quitwatch "$cp" 2>>"$LOG" &
 	qw=$!
 	wait "$cp" 2>/dev/null; rc=$?
 	kill "$qw" 2>/dev/null
+	echo "== try $1 ended rc=$rc$([ "$rc" -gt 128 ] && echo " (killed by signal $((rc - 128)): 11 = SIGSEGV, 6 = SIGABRT, 4 = SIGILL, 7 = SIGBUS)")" >>"$LOG"
+	[ "$rc" -gt 128 ] && { echo "-- kernel messages"; dmesg 2>/dev/null | grep -i -E "dolphin|cage|segfault|unhandled|trap|panfrost|oom|killed process" | tail -n 8; } >>"$LOG" 2>&1
 	return "$rc"
 }
 
