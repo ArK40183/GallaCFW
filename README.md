@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/GallaOS/GallaOS/main/distribution/GallaOS/logos/gallaos-logo.png" width=292>
+<img src="https://raw.githubusercontent.com/GallaOS/GallaOS/main/distribution/GallaOS/icons/gallaos-logo.png" width=292>
 
 ---
 
