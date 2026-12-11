@@ -104,6 +104,11 @@ mkdir -p /tmp/mesa-cache
 export MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M
 [ -f "$ROMS/galla/env.sh" ] && ( . "$ROMS/galla/env.sh" ) >/dev/null 2>&1 && . "$ROMS/galla/env.sh"
 
+# Extra tracing for this run: Mesa's EGL/GL messages (a GLES context that cannot be created is otherwise silent), and
+# Dolphin's own log file (Logs/dolphin.log in the user dir), whose tail is appended to the log after the run.
+export EGL_LOG_LEVEL=debug MESA_DEBUG=1 LIBGL_DEBUG=verbose
+rm -f "$U/Logs/dolphin.log" 2>/dev/null
+
 # GPU path: same idea as galla-session. Reuse the path a RetroArch game proved this boot; with none known, try Mesa's
 # default first and, if cage dies at once, once more through a kmsro driver name (the display, sprd, has no Mesa driver).
 pick="$(cat /run/galla/mesa.pick 2>/dev/null)"
@@ -160,7 +165,8 @@ run_once() {   # <mesa choice>
 	if [ "$setup" = 1 ]; then
 		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -u "$U" >>"$LOG" 2>&1 &
 	else
-		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -b -e "$rom" -u "$U" $DLOG >>"$LOG" 2>&1 &
+		env $ov "$B/bin/cage" -- "$B/bin/dolphin-emu" -platform wayland -b -e "$rom" -u "$U" $DLOG \
+			-C Logger.Options.WriteToFile=True >>"$LOG" 2>&1 &
 	fi
 	cp=$!
 	/usr/bin/galla-quitwatch "$cp" 2>>"$LOG" &
@@ -169,6 +175,10 @@ run_once() {   # <mesa choice>
 	wait "$cp" 2>/dev/null; rc=$?
 	kill "$qw" 2>/dev/null
 	echo "== try $1 ran $(( $(cut -d. -f1 /proc/uptime) - ts )) s" >>"$LOG"
+	{ echo "-- dolphin Logs/dolphin.log, last 80 lines"; tail -n 80 "$U/Logs/dolphin.log" 2>&1
+	  echo "-- kernel messages (gpu / oom / input)"; dmesg 2>/dev/null | grep -i -E "panfrost|mali|drm|oom|killed process|segfault" | tail -n 15
+	} >>"$LOG" 2>&1
+	[ "$(( $(cut -d. -f1 /proc/uptime) - ts ))" -lt 30 ] && echo "NOTE: ended on its own after under 30 s with rc=$rc. rc 0 means Dolphin (or cage after SIGTERM from galla-quitwatch, see its line above) shut down normally, not a crash." >>"$LOG"
 	echo "== try $1 ended rc=$rc$([ "$rc" -gt 128 ] && echo " (killed by signal $((rc - 128)): 11 = SIGSEGV, 6 = SIGABRT, 4 = SIGILL, 7 = SIGBUS)")" >>"$LOG"
 	[ "$rc" -gt 128 ] && { echo "-- kernel messages"; dmesg 2>/dev/null | grep -i -E "dolphin|cage|segfault|unhandled|trap|panfrost|oom|killed process" | tail -n 8; } >>"$LOG" 2>&1
 	return "$rc"
