@@ -86,6 +86,38 @@ jobs:
           restore-keys: |
             br-ccache-${{ env.BUILDROOT_VERSION }}-
 
+      # Branch names are moving targets: Buildroot would reuse a stale cached tarball / build for "rg-rotate" or "main".
+      # Resolve them to commit SHAs so a new upstream commit is a new version, and an unchanged one is a cache hit.
+      - name: Resolve moving git refs
+        id: cfg
+        run: |
+          # Hash of what defines the build, taken before CI pins GALLA_UI_VERSION below, so restore and save keys agree.
+          echo "hash=${{ hashFiles('br2-external/configs/*', 'br2-external/external.mk', 'br2-external/board/rg-rotate/linux.fragment', 'br2-external/package/**/*.mk', 'br2-external/package/**/Config.in', 'br2-external/package/**/*.patch') }}" >> "$GITHUB_OUTPUT"
+          resolve() { # <repo> <ref> -> sha (a ref that is already a commit id is returned unchanged)
+            local sha
+            sha="$(git ls-remote "$1" "$2" "refs/heads/$2" "refs/tags/$2^{}" "refs/tags/$2" | awk 'NF{print $1}' | head -n1)"
+            printf '%s' "${sha:-$2}"
+          }
+          echo "KERNEL_SHA=$(resolve "$KERNEL_REPO" "$KERNEL_REF")" >> "$GITHUB_ENV"
+          echo "UI_SHA=$(resolve https://github.com/GallaOS/GallaOS-Frontend.git main)" >> "$GITHUB_ENV"
+
+      # Buildroot's own build tree (per-package stamps, host tools, staging). Restoring it lets make skip every package
+      # that is already built, instead of only making recompiles cheap like ccache does. Buildroot does not notice
+      # config changes by itself, so the key includes everything that defines *what* gets built: on any such change
+      # there is no exact match, the tree starts clean and ccache still keeps the rebuild fast.
+      - name: Restore Buildroot build tree
+        id: outcache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            out
+            !out/images
+            !out/target
+            !out/build/*/.stamp_images_installed
+          key: br-out-${{ env.BUILDROOT_VERSION }}-${{ steps.cfg.outputs.hash }}-${{ github.run_id }}
+          restore-keys: |
+            br-out-${{ env.BUILDROOT_VERSION }}-${{ steps.cfg.outputs.hash }}-
+
       - name: Fetch Buildroot
         run: |
           wget -q "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.xz"
@@ -96,16 +128,34 @@ jobs:
       - name: Configure
         run: |
           export BR2_DL_DIR="$PWD/dl"
+          # Pin the frontend (tracks "main") to the resolved commit; edits the runner's checkout only.
+          sed -i "s/^GALLA_UI_VERSION = .*/GALLA_UI_VERSION = $UI_SHA/" br2-external/package/rgos/galla-ui/galla-ui.mk
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" galla_defconfig
           sed -i '/^BR2_LINUX_KERNEL_CUSTOM_REPO_URL=/d;/^BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=/d' out/.config
           {
             echo "BR2_LINUX_KERNEL_CUSTOM_REPO_URL=\"$KERNEL_REPO\""
-            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=\"$KERNEL_REF\""
+            echo "BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION=\"$KERNEL_SHA\""
             echo "BR2_CCACHE=y"
             echo "BR2_CCACHE_DIR=\"$PWD/.ccache\""
             echo "BR2_CCACHE_INITIAL_SETUP=\"--max-size=4G\""
           } >> out/.config
           make -C buildroot O="$PWD/out" BR2_EXTERNAL="$PWD/br2-external" olddefconfig
+
+      - name: Invalidate packages whose source moved
+        run: |
+          mkdir -p out
+          prev() { cat "out/.galla-cache-$1" 2>/dev/null || true; }
+          if [ "$(prev kernel)" != "$KERNEL_REPO@$KERNEL_SHA" ]; then
+            echo "Kernel changed ($(prev kernel) -> $KERNEL_REPO@$KERNEL_SHA): rebuilding it"
+            rm -rf out/build/linux-* out/build/linux-headers-* 2>/dev/null || true
+            rm -f out/images/Image
+          fi
+          if [ "$(prev ui)" != "$UI_SHA" ]; then
+            echo "Frontend changed ($(prev ui) -> $UI_SHA): rebuilding it"
+            rm -rf out/build/galla-ui-*
+          fi
+          echo "$KERNEL_REPO@$KERNEL_SHA" > out/.galla-cache-kernel
+          echo "$UI_SHA" > out/.galla-cache-ui
 
       - name: Verify Buildroot honoured every requested option
         run: |
@@ -155,6 +205,17 @@ jobs:
         with:
           path: .ccache
           key: br-ccache-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}
+
+      - name: Save Buildroot build tree
+        if: always() && steps.build.conclusion != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            out
+            !out/images
+            !out/target
+            !out/build/*/.stamp_images_installed
+          key: br-out-${{ env.BUILDROOT_VERSION }}-${{ steps.cfg.outputs.hash }}-${{ github.run_id }}
 
       - name: Verify the display driver is in the kernel
         run: bash scripts/check-display.sh "$PWD/out"
