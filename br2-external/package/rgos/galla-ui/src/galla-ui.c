@@ -863,7 +863,7 @@ static void scan_input(void)
 			close(fd);
 			continue;
 		}
-		ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+		ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);   /* -1: the kernel does not NUL-terminate a truncated name */
 		int score = pad_score(keys, name);
 		if (score <= 0) { close(fd); continue; }
 		if (!strcmp(name, "galla-serialpad")) score += 1000;
