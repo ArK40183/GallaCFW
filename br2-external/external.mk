@@ -28,9 +28,9 @@ define GALLA_FIX_OVERLAY_PERMS
 endef
 TARGET_FINALIZE_HOOKS += GALLA_FIX_OVERLAY_PERMS
 
-# Keep the initramfs (and with it the kernel Image U-Boot has to load) small: every libretro
-# core not listed in board/rg-rotate/builtin-cores.txt is moved to $(BINARIES_DIR)/cores, which
-# make-sdcard.sh puts on the GALLA partition and make-update.sh ships in update.tar.
+# Keep every libretro core out of the initramfs: all cores are moved to
+# $(BINARIES_DIR)/cores, which make-sdcard.sh puts on the GALLA partition and
+# make-update.sh ships in update.tar. builtin-cores.txt is intentionally empty.
 # Runs as a finalize hook (like the one above) so it needs no executable bit on the script,
 # and before the rootfs image / initramfs is generated.
 GALLA_BOARD_DIR = $(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate

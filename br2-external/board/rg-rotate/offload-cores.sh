@@ -8,6 +8,7 @@
 # copies that folder to the GALLA partition (/cores/) and make-update.sh ships it in
 # update.tar; at run time galla-coreinst looks there too.
 #
+# With builtin-cores.txt intentionally empty, every libretro core is offloaded.
 # usage: BINARIES_DIR=<images dir> offload-cores.sh <target dir>
 set -eu
 
@@ -48,8 +49,22 @@ if [ -d "$SRC" ]; then
 	done
 fi
 
-echo "offload-cores: moved $moved core(s) out of the initramfs"
+# Fail the build rather than silently embedding a core if the offload step did not
+# remove it. This is especially important now that the policy is zero cores in Image.
+remaining=0
+if [ -d "$SRC" ]; then
+	for f in "$SRC"/*_libretro.so; do
+		[ -f "$f" ] || continue
+		echo "offload-cores: ERROR: core remains in initramfs: ${f##*/}" >&2
+		remaining=$((remaining + 1))
+	done
+fi
+[ "$remaining" -eq 0 ] || exit 1
+
 kb_in=0; kb_out=0
 [ -d "$SRC" ] && kb_in="$(du -sk "$SRC" | cut -f1)"
 kb_out="$(du -sk "$OUT" | cut -f1)"
-echo "offload-cores: initramfs keeps ${kb_in} KiB of cores, boot partition gets ${kb_out} KiB ($(ls "$OUT" | wc -l) files)"
+count=0
+for f in "$OUT"/*_libretro.so; do [ -f "$f" ] && count=$((count + 1)); done
+echo "offload-cores: moved $moved core(s); verified zero cores remain in initramfs"
+echo "offload-cores: initramfs has ${kb_in} KiB of cores, GALLA partition gets ${kb_out} KiB ($count files)"
