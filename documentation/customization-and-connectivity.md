@@ -1,5 +1,18 @@
 # Customization and connectivity
 
+## Frontend appearance
+
+The frontend's **Configuration > Customisation** page includes:
+
+- **Color scheme:** Crimson, Orange, Gold, Green, Teal, Blue, Purple, Pink, or Mono.
+- **Font size:** Normal or Large.
+- **List density:** Comfortable or Compact.
+- **Artwork:** Pixelated or Full resolution cover-art presentation.
+- **Game sort:** A-Z, Most played, Recently played, or Favourites first.
+- **Shader** and **Boot logo**.
+
+The **Configuration > General Settings** page includes timezone, 12-/24-hour clock, battery percentage, hiding empty systems, game-list sort, brightness, volume, screen timeout, and the Show FPS toggle. Brightness is shown as unavailable when the device does not expose a supported control.
+
 ## Shaders
 
 Pick one under **Configuration > Customisation > Shader** (Left/Right or A), or cycle them from the in-game menu. Built in: Off, LCD grid and DMG (Game Boy).
@@ -24,3 +37,10 @@ It is a thin layer over `wpa_supplicant` + `udhcpc`, driven by `/usr/bin/galla-w
 ### Bluetooth
 
 Configuration > Bluetooth has an on/off switch, the connected device, **Paired devices** (A connects / disconnects, X forgets) and **Add device** (scans for a few seconds, A pairs; no PIN, so game pads, most keyboards and mice). It is a thin layer over BlueZ, driven by `/usr/bin/galla-bluetooth` (`status|on|off|boot|restore|save|scan|list|pair|connect|disconnect|forget`) and started at boot by `S37galla-bluetooth`. The on/off flag is `ROMS:/galla/bluetooth` and the pairings are kept in `ROMS:/galla/bluetooth.tar` (FAT cannot hold BlueZ's `AA:BB:...` folder names). The kernel tree's Unisoc WCN Bluetooth driver must register `hci0`; if the chip is a UART instead, put the `hciattach` arguments in `ROMS:/galla/bt-hciattach`. With no adapter the page shows "No adapter found".
+
+
+## Bluetooth
+
+The frontend exposes Bluetooth under **Configuration > Bluetooth**. It provides an on/off control, connected-device status, a **Paired Devices** list (A connects or disconnects; X forgets), and **Add Device** to scan and pair nearby devices. Pairing is intended for devices that do not require a PIN, such as many gamepads, keyboards, and mice.
+
+The frontend calls `/usr/bin/galla-bluetooth`; the system-side service and BlueZ configuration must be present for these controls to work. The on/off flag and saved pairing data are stored on the ROMS partition as described by the GallaOS runtime implementation.

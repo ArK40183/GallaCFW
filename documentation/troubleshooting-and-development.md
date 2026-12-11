@@ -45,3 +45,10 @@ package build, then compiles the launcher as part of the normal GallaOS image bu
 ## License
 
 GallaOS's own code (launcher, splash/watchdog, session scripts, Buildroot packages and configuration) is released under the [MIT License](LICENSE).
+
+
+## Frontend source and tests
+
+The launcher source lives in the separate [GallaOS-Frontend repository](https://github.com/GallaOS/GallaOS-Frontend), not in the GallaOS main source tree. The repository contains `src/galla-ui.c`, generated pixel-font/icon headers, host-side SDL mocks and tests under `tests/`, and the pixel-asset generator under `tools/`.
+
+The GallaOS Buildroot `galla-ui` package fetches and compiles the frontend as part of the normal system image build. Frontend-specific behavior should be checked against that repository; system services and device integration remain part of the GallaOS main repository.

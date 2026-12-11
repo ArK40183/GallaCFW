@@ -4,6 +4,10 @@ GallaOS is a minimal Buildroot-based Linux emulation CFW for the Anbernic RG Rot
 (Unisoc UMS512/T618). It aims to provide a customisable, feature-filled Linux
 emulation experience.
 
+## Frontend
+
+The SDL2 launcher is maintained separately in [GallaOS-Frontend](https://github.com/GallaOS/GallaOS-Frontend) and is fetched by the GallaOS Buildroot package during a clean package build.
+
 ## Kernel
 
 [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainline-sprd)
@@ -19,7 +23,7 @@ emulation experience.
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **Drop-in shaders:** built-in Off / LCD grid / DMG (Game Boy) screen shaders, and any `.glsl` or `.glslp` you put in `ROMS:/galla/shaders/` shows up in the shader list automatically ([Shaders](#shaders)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
-- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS; colour scheme, font size, list density, shader and boot logo; Wi-Fi; and the core each system uses, with that core's own settings ([Configuration](#launcher)). Left/Right nudge a value by one, A cycles or toggles it.
+- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS; color scheme, font size, list density, artwork mode, shader and boot logo; Wi-Fi and Bluetooth; and the core each system uses, with that core's own settings ([Configuration](#launcher)). Left/Right nudge a value by one, A cycles or toggles it.
 - **Core Installer and per-core settings:** install alternative cores over Wi-Fi (or from the SD card), pick the default core per system, and tune every core (built-in or installed) from the launcher ([Core Installer](#core-installer), [Core settings](#core-settings)).
 - **Safe updates without reflashing:** **Configuration > Check for updates** downloads the latest release over Wi-Fi, or drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
 - **Hackable from a PC:** boot logo, `retroarch-user.cfg`, `env.sh`, launcher scripts in `galla/apps`, and a `retroarch-last.log` that explains slow games.
