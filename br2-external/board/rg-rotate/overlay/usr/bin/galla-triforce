@@ -35,6 +35,23 @@ if [ ! -x "$B/bin/dolphin-emu" ]; then
 	  ls -l /mnt/GALLA/dolphin.sqfs "$ROMS/galla/dolphin.sqfs" 2>&1; } >>"$LOG"
 fi
 [ -x "$B/bin/dolphin-emu" ] || die "Triforce needs dolphin.sqfs on the GALLA partition or at ROMS:/galla/dolphin.sqfs"
+
+# --- Dolphin's data directory (Sys: DSP/GC files, game settings, icons, translations)
+# Dolphin looks for it at the path compiled into it, /usr/share/dolphin-emu. offload-dolphin.sh moved that folder into the
+# bundle, so without this link Dolphin starts with no Sys directory at all ("LoadNamedIcon ... could not be loaded",
+# "No suitable translation file found" in the log) and a game stops again within seconds. Link every entry of the
+# bundle's folder in, and make "Sys" and "sys" both resolve in case the build installs it with the other spelling.
+D=/usr/share/dolphin-emu
+if [ -d "$B/share/dolphin-emu" ]; then
+	rm -f "$D" 2>/dev/null                       # a stale link from an earlier run
+	mkdir -p "$D" 2>/dev/null
+	for e in "$B"/share/dolphin-emu/*; do
+		[ -e "$e" ] || continue
+		[ -e "$D/${e##*/}" ] || [ -L "$D/${e##*/}" ] || ln -s "$e" "$D/${e##*/}" 2>>"$LOG"
+	done
+	[ -e "$D/Sys" ] || [ ! -e "$D/sys" ] || ln -s sys "$D/Sys" 2>/dev/null
+	[ -e "$D/sys" ] || [ ! -e "$D/Sys" ] || ln -s Sys "$D/sys" 2>/dev/null
+fi
 [ "$setup" = 1 ] || [ -f "$rom" ] || die "game not found: $rom"
 
 # --- first-run settings (created once, never overwritten: edit them from a PC or in Dolphin Setup)
@@ -128,6 +145,8 @@ done
   echo "== game: $rom ($(ls -l "$rom" 2>/dev/null | awk '{print $5}') bytes)"
   [ -f "$rom" ] && echo "   header: $(dd if="$rom" bs=1 count=6 2>/dev/null | tr -c 'A-Za-z0-9' '.')"
   echo "== dri nodes"; ls -l /dev/dri 2>&1
+  echo "== dolphin data dir ($D)"; ls "$D" 2>&1 | head -8
+  [ -e "$D/Sys/GC" ] || [ -e "$D/sys/GC" ] || echo "   WARNING: no Sys/GC under $D, Dolphin cannot boot a game without it (is the bundle old? rebuild dolphin.sqfs)"
 } >>"$LOG" 2>&1
 
 run_once() {   # <mesa choice>
@@ -145,8 +164,10 @@ run_once() {   # <mesa choice>
 	cp=$!
 	/usr/bin/galla-quitwatch "$cp" 2>>"$LOG" &
 	qw=$!
+	ts="$(cut -d. -f1 /proc/uptime)"
 	wait "$cp" 2>/dev/null; rc=$?
 	kill "$qw" 2>/dev/null
+	echo "== try $1 ran $(( $(cut -d. -f1 /proc/uptime) - ts )) s" >>"$LOG"
 	echo "== try $1 ended rc=$rc$([ "$rc" -gt 128 ] && echo " (killed by signal $((rc - 128)): 11 = SIGSEGV, 6 = SIGABRT, 4 = SIGILL, 7 = SIGBUS)")" >>"$LOG"
 	[ "$rc" -gt 128 ] && { echo "-- kernel messages"; dmesg 2>/dev/null | grep -i -E "dolphin|cage|segfault|unhandled|trap|panfrost|oom|killed process" | tail -n 8; } >>"$LOG" 2>&1
 	return "$rc"

@@ -14,17 +14,32 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+static int has_key(int fd, int code)
+{
+	unsigned char bits[KEY_MAX / 8 + 1];
+	memset(bits, 0, sizeof(bits));
+	if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0) return 0;
+	return bits[code / 8] & (1 << (code % 8));
+}
+
+/* The "galla-serialpad" device when it exists; otherwise the first gamepad that has both Menu (BTN_MODE) and Select
+ * (BTN_SELECT), e.g. the gpio-keys-gamepad the Rotate reports while the serial pad bridge is not working. */
 static int open_pad(void)
 {
 	char path[32], name[64];
+	int fallback = -1;
 	for (int i = 0; i < 64; i++) {
 		snprintf(path, sizeof(path), "/dev/input/event%d", i);
 		int fd = open(path, O_RDONLY | O_NONBLOCK);
 		if (fd < 0) continue;
-		if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) > 0 && !strcmp(name, "galla-serialpad")) return fd;
+		if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) > 0 && !strcmp(name, "galla-serialpad")) {
+			if (fallback >= 0) close(fallback);
+			return fd;
+		}
+		if (fallback < 0 && has_key(fd, BTN_MODE) && has_key(fd, BTN_SELECT)) { fallback = fd; continue; }
 		close(fd);
 	}
-	return -1;
+	return fallback;
 }
 
 int main(int argc, char **argv)
@@ -33,10 +48,10 @@ int main(int argc, char **argv)
 	pid_t pid = (pid_t)atoi(argv[1]);
 	if (pid <= 1) return 2;
 	int fd = open_pad(), menu = 0, sel = 0;
-	if (fd < 0) { fprintf(stderr, "galla-quitwatch: no galla-serialpad device, Menu+Select will not quit\n"); }
+	if (fd < 0) fprintf(stderr, "galla-quitwatch: no gamepad with Menu+Select found yet, still looking\n");
 	for (;;) {
 		if (kill(pid, 0) < 0 && errno == ESRCH) return 0;
-		if (fd < 0) { sleep(1); continue; }
+		if (fd < 0) { sleep(1); fd = open_pad(); continue; }
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		if (poll(&p, 1, 500) <= 0) continue;
 		struct input_event ev;
