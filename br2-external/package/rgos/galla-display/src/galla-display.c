@@ -232,13 +232,14 @@ static void blit(struct fbi *f, const Rgb *src, int sw, int sh)
 static int logo(int custom)
 {
 	struct fbi f;
-	Rgb *img;
+	Rgb *img = NULL;
 	int w = LW, h = LH;
 
 	/* custom: swap in the user's picture; if it is missing or not a valid PPM keep whatever is on screen */
 	if (custom && !(img = load_ppm(CUSTOM_LOGO, &w, &h))) return 0;
-	if (fb_open(&f, 1000) < 0) return -1;      /* up to ~20s for the display driver */
+	if (fb_open(&f, 1000) < 0) { free(img); return -1; }      /* up to ~20s for the display driver */
 	if (f.var.bits_per_pixel != 32) {
+		free(img);
 		memset(f.map, 0, f.fix.smem_len);
 		fprintf(stderr, "galla-display: %u bpp not supported, blank screen\n", f.var.bits_per_pixel);
 		fb_close(&f);
