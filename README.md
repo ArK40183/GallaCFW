@@ -14,8 +14,9 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Pixel-art launcher:** cover art, favourites, history, play counts, sortable lists, and a per-game/folder options menu ([Launcher](#launcher)).
 - **Drop-in shaders:** built-in Off / LCD grid / DMG (Game Boy) screen shaders, and any `.glsl` or `.glslp` you put in `ROMS:/galla/shaders/` shows up in the shader list automatically ([Shaders](#shaders)).
 - **BIOS checks:** the launcher names the BIOS file a system needs instead of failing silently ([BIOS files](#bios-files)).
-- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS. Left/Right nudge a value by one, A cycles or toggles it.
-- **Safe updates without reflashing:** drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
+- **On-device settings:** timezone, clock format, battery percentage, hide empty systems, sort, brightness, volume, screen timeout, show FPS; colour scheme, font size, list density, shader and boot logo; Wi-Fi; and the core each system uses, with that core's own settings ([Configuration](#launcher)). Left/Right nudge a value by one, A cycles or toggles it.
+- **Core Installer and per-core settings:** install alternative cores over Wi-Fi (or from the SD card), pick the default core per system, and tune every core (built-in or installed) from the launcher ([Core Installer](#core-installer), [Core settings](#core-settings)).
+- **Safe updates without reflashing:** **Configuration > Check for updates** downloads the latest release over Wi-Fi, or drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
 - **Hackable from a PC:** boot logo, `retroarch-user.cfg`, `env.sh`, launcher scripts in `galla/apps`, and a `retroarch-last.log` that explains slow games.
 
 ## How it boots
@@ -107,6 +108,17 @@ Each configured system ships with one built-in core. **Applications > Core Insta
 
 Installed cores also appear in the **Core** choice of a game's or folder's options menu. The work is done by the `galla-coreinst` package (`/usr/bin/galla-coreinst`, a shell tool the launcher and `galla-session` both call; test: `package/rgos/galla-coreinst/tests/coreinst-test.sh`). Zip install needs BusyBox `unzip`; copy the `.so` out of the zip if that is missing. BIOS needs are per system, not per core (see below).
 
+### Core settings
+
+**Configuration > Emulators** lists every system with the core it runs now.
+
+- **Left / Right** switch a system among its installed cores (the built-in one plus anything from the Core Installer). This is the same choice as **A** on a core in the Core Installer and is stored in `ROMS:/galla/core-defaults`.
+- **A** opens the settings of that core. Each setting starts at **Default** (nothing stored, so the GallaOS profile in `galla-session` applies); Left/Right step through the values, **X** resets the whole page to Default.
+- Choices are saved per core in `ROMS:/galla/core-options/<core>.cfg` as `key = "value"` lines, so they apply to every system and game that uses that core. At launch `galla-session` merges the file over the core's option file (a copy in `/run/galla`, the profile files on the card are never edited), and a choice always wins.
+- A system whose core has no catalog entry shows "has no settings here"; use RetroArch's own menu (**Applications > RetroArch**). Triforce runs in Dolphin and has no page here.
+
+The catalog is `board/rg-rotate/overlay/etc/galla/coreopts.conf`, one setting per line: `core file | libretro option key | menu label | allowed values` (values separated by commas, so none may contain a comma; at most 12 values and 24 settings per core). It covers every core in `cores.conf` and every alternative in `corelist.conf`, except FAKE-08 and Retro8, which have no options. Keys a core does not know are ignored by the core. To add a setting, add a line with the exact key and value strings the core uses. The core-installer test fails when a core has no catalog entry, so adding a core means adding its settings too.
+
 ### BIOS files
 
 GallaOS ships no BIOS. Copy yours into `ROMS:/bios/` (RetroArch's system directory; names are case-insensitive). `etc/galla/bios.conf` lists what each system uses (`system | file | need | description`); add a line there to support another BIOS.
@@ -139,10 +151,18 @@ Pixel-art, MustardOS-style frontend in red and black (SDL2 software renderer, dr
 | History | recently played |
 | Applications | **Core Installer**, **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts |
 | Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, BIOS Files, Credits, Reload Frontend, Third Party |
-| Configuration | General Settings (the other pages are placeholders) |
+| Configuration | General Settings, Customisation, Connectivity (Wi-Fi), Emulators, and Check for updates. Power, Storage and Backup are placeholders ("coming soon") |
 | Reboot / Shutdown | confirmation dialog |
 
 Controls: D-pad moves, **A** selects/opens, **B** goes back (up one folder when browsing), **X** toggles favourite, **Select** opens the options menu for the highlighted game or folder. In the rename keyboard: A types, X deletes, Select toggles shift, Start saves, B cancels.
+
+**Configuration pages:**
+
+- **General Settings:** Timezone, Clock format, Battery percentage, Hide empty systems, Game list sort, Brightness, Volume, Screen timeout, Show FPS.
+- **Customisation:** Color scheme (Crimson, Orange, Gold, Green, Teal, Blue, Purple, Pink, Mono), Font size, List density, Game sort, [Shader](#shaders) and Boot logo (Default or Custom, see [Boot logo](#boot-logo)).
+- **Connectivity:** Wi-Fi, see [Wi-Fi](#wi-fi).
+- **Emulators:** one row per system with the core it runs, see [Core settings](#core-settings).
+- **Check for updates:** see [Updating](#updating).
 
 Optional cover art: put it in `ROMS:/artwork/` using the same path as the ROM, with `.png` (or `.jpg`/`.jpeg`) added after the full ROM file name, extension included. For example `ROMS:/roms/gb/gigidy/mario.gb` gets `ROMS:/artwork/gb/gigidy/mario.gb.png`. Because the ROM's own extension is kept, `mario.gb`, `mario.nes` and `mario.sfc` in the same folder can each have their own art. It is shown beside the selected game. The older flat `ROMS:/galla/covers/<rom file name without extension>.png` still works as a fallback; games without art get a generated card. Favourites, history, play counts, settings and overrides live in `ROMS:/galla/`.
 
@@ -150,16 +170,18 @@ Font and icon art: edit `br2-external/package/rgos/galla-ui/tools/gen-pixel-asse
 
 ## Updating
 
-Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally). It replaces the kernel + OS (`Image`) and DTB on the `GALLA` partition:
+Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally). It replaces the kernel + OS (`Image`) and DTB on the `GALLA` partition. Two ways to apply it:
 
-1. Copy `update.tar` to `ROMS:/update/update.tar`.
-2. Reboot. A progress bar shows under the logo, then the device reboots itself.
+- **Over Wi-Fi:** connect in **Configuration > Connectivity**, then pick **Configuration > Check for updates**. The launcher asks GitHub for the newest release (prereleases are included and marked) and offers it if it is newer than the running build. Accepting downloads `update.tar` to `ROMS:/update/`, checks that it holds the expected files, and reboots into the update. This is done by `/usr/bin/galla-update` (`check` / `install`).
+- **From a PC:** copy `update.tar` to `ROMS:/update/update.tar` and reboot.
+
+Either way, a progress bar shows under the logo on the next boot, then the device reboots itself.
 
 The tar holds `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. `S35galla-update` rejects anything else, verifies checksums, needs enough free space and a battery of 25%+ (or charging), and swaps files in atomically. A rejected tar becomes `update.tar.failed`; the reason is in `ROMS:/update/update.log`. U-Boot, the SPL and ROMS are never touched. The running build is shown under Information > Device Details.
 
 ## Shaders
 
-Pick one under **Settings > Customisation > Shader** (Left/Right or A), or cycle them from the in-game menu. Built in: Off, LCD grid and DMG (Game Boy).
+Pick one under **Configuration > Customisation > Shader** (Left/Right or A), or cycle them from the in-game menu. Built in: Off, LCD grid and DMG (Game Boy).
 
 Shaders are found automatically, with nothing to register:
 
@@ -241,9 +263,9 @@ The Rotate's buttons arrive over a UART, so `galla-serialpad` (`br2-external/pac
 
 ## In-game menu
 
-**Tap Menu** during a game (press and release it on its own) to pause and slide a menu in from the left edge: **Resume**, **Restart**, **Quit**. D-pad Up/Down moves (hold to scroll), **A** or **Start** picks, **B** or **Menu** again resumes. A, Start and B act when you let go of them, so the game never sees the press that resumed it. The panel shows the same cleaned-up game name as the launcher (no `(USA)`/`[!]` tags). Quit ends the game and returns to the launcher.
+**Tap Menu** during a game (press and release it on its own) to pause and slide a menu in from the left edge: **Resume**, **Restart**, **Shader**, **Quit**. D-pad Up/Down moves (hold to scroll), **A** or **Start** picks, **B** or **Menu** again resumes. A, Start and B act when you let go of them, so the game never sees the press that resumed it. The panel shows the same cleaned-up game name as the launcher (no `(USA)`/`[!]` tags). **Shader** switches to the next shader and keeps the menu up so you can see the change behind it. Quit ends the game and returns to the launcher.
 
-The daemon rescans for pads every few seconds, so the built-in pad is picked up even if a USB pad was already connected. It is a small daemon, `galla-gamemenu` (`package/rgos/galla-gamemenu/src/galla-gamemenu.c`, started by `S33galla-gamemenu`). RetroArch here has no networking, so it is driven through the same stdin FIFO as the volume keys: `PAUSE_TOGGLE`, `RESET`, `QUIT`. The panel is a RetroArch image overlay with one screen per highlighted entry plus a hidden one, and RetroArch can only step to the *next* overlay, so moving the highlight up steps round the ring (a brief flicker of the other screens). It is not artwork: `galla-gamemenu --render <dir> [title]` draws it from the item table in `galla-gamemenu.c` (panel, game title, rows, selection bar, hint footer, in the launcher's pixel font) and `galla-session` runs that before every game. To change an entry, edit `ITEMS` and `menu_pick`; the screen count and navigation follow. Logic test: `package/rgos/galla-gamemenu/tests/gamemenu-test.sh`.
+The daemon rescans for pads every few seconds, so the built-in pad is picked up even if a USB pad was already connected. It is a small daemon, `galla-gamemenu` (`package/rgos/galla-gamemenu/src/galla-gamemenu.c`, started by `S33galla-gamemenu`). RetroArch here has no networking, so it is driven through the same stdin FIFO as the volume keys: `PAUSE_TOGGLE`, `RESET`, `SHADER_NEXT`, `QUIT`. The panel is a RetroArch image overlay with one screen per highlighted entry plus a hidden one, and RetroArch can only step to the *next* overlay, so moving the highlight up steps round the ring (a brief flicker of the other screens). It is not artwork: `galla-gamemenu --render <dir> [title]` draws it from the item table in `galla-gamemenu.c` (panel, game title, rows, selection bar, hint footer, in the launcher's pixel font) and `galla-session` runs that before every game. To change an entry, edit `ITEMS` and `menu_pick`; the screen count and navigation follow. Logic test: `package/rgos/galla-gamemenu/tests/gamemenu-test.sh`.
 
 Holding Menu with another button still gives the hotkeys below, so Menu+Start, Menu+Select and the rest behave as before. To turn the panel off, add `input_overlay_enable = "false"` to `ROMS:/galla/retroarch-user.cfg`.
 
