@@ -125,6 +125,10 @@ while :; do
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
 		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
 		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
+		# a standalone emulator picked as the Core of a game or folder ("@galla-triforce" = Dolphin)
+		case "$ocore" in
+			@*) if [ -x "/usr/bin/${ocore#@}" ]; then "/usr/bin/${ocore#@}" "$rom"; continue; fi ;;
+		esac
 		if [ "$sys" = "triforce" ]; then
 			/usr/bin/galla-triforce "$rom"
 			continue

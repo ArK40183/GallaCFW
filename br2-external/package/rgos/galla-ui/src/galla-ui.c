@@ -475,7 +475,7 @@ static int core_list(const char **out, int max)
 	int n = 0;
 	for (int y = 0; y < nsys; y++) {
 		int dup = 0;
-		if (!systems[y].core[0] || systems[y].core[0] == '@') continue;   /* @name = launched by its own script, not a libretro core */
+		if (!systems[y].core[0]) continue;   /* @name = launched by its own script (Dolphin): listed too, so it can be picked per game or folder */
 		for (int i = 0; i < n; i++) if (!strcmp(out[i], systems[y].core)) dup = 1;
 		if (!dup && n < max) out[n++] = systems[y].core;
 	}
@@ -3399,9 +3399,12 @@ static void draw_options(void)
 		snprintf(val[OPT_SYSTEM], PL, "Auto: %s", systems[y2].tag);
 	}
 	if (o && o->core[0]) {
-		snprintf(val[OPT_CORE], PL, "%s", o->core);
-		char *u = strstr(val[OPT_CORE], "_libretro");
-		if (u) *u = 0;
+		if (!strcmp(o->core, "@galla-triforce")) snprintf(val[OPT_CORE], PL, "Dolphin");
+		else {
+			snprintf(val[OPT_CORE], PL, "%s", o->core);
+			char *u = strstr(val[OPT_CORE], "_libretro");
+			if (u) *u = 0;
+		}
 	} else {
 		const char *inh = ovr_inherit(opt_path, 2);
 		snprintf(val[OPT_CORE], PL, "%s", inh ? "From folder" : "Auto");
