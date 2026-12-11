@@ -96,8 +96,10 @@ void main()
 
 	vec2 px = vTex * TextureSize;                 // position in source texels
 	vec2 foot = max(InputSize / OutputSize, vec2(0.02)); // source pixels covered by one output pixel
-	vec2 gap = GRID_WIDTH * foot;
-	vec2 soft = foot;
+	// Hi-res sources (N64, Dreamcast, PSX ... on this 720x720 panel) have a source pixel about as small as an output pixel, so
+	// a gap of one output pixel would swallow the whole dot and wash the picture out to the backplate colour: cap both.
+	vec2 gap = min(GRID_WIDTH * foot, vec2(0.25));
+	vec2 soft = min(foot, vec2(0.25));
 
 	// Shadow first (the backplate behind the glass), then the dot on top of it.
 	float sh = inkAt(px - vec2(SHADOW_OFFSET), gap, soft) * SHADOW;
