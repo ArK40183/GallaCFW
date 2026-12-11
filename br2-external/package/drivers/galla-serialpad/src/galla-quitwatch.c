@@ -54,8 +54,13 @@ int main(int argc, char **argv)
 		if (fd < 0) { sleep(1); fd = open_pad(); continue; }
 		struct pollfd p = { .fd = fd, .events = POLLIN };
 		if (poll(&p, 1, 500) <= 0) continue;
+		if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {   /* pad unplugged: drop it and look again, don't spin */
+			close(fd); fd = -1; menu = sel = 0;
+			continue;
+		}
 		struct input_event ev;
-		while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+		ssize_t n;
+		while ((n = read(fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
 			if (ev.type != EV_KEY || ev.value == 2) continue;
 			if (ev.code == BTN_MODE) menu = ev.value;
 			if (ev.code == BTN_SELECT) sel = ev.value;
@@ -63,9 +68,12 @@ int main(int argc, char **argv)
 				fprintf(stderr, "galla-quitwatch: Menu+Select held, sending SIGTERM to %d\n", (int)pid);
 				kill(pid, SIGTERM);
 				for (int i = 0; i < 20 && !(kill(pid, 0) < 0 && errno == ESRCH); i++) usleep(100000);
-				kill(pid, SIGKILL);
+				if (!(kill(pid, 0) < 0 && errno == ESRCH)) kill(pid, SIGKILL);
 				return 0;
 			}
+		}
+		if (n < 0 && errno != EAGAIN && errno != EINTR) {   /* ENODEV etc. */
+			close(fd); fd = -1; menu = sel = 0;
 		}
 	}
 }
