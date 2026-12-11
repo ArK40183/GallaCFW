@@ -57,17 +57,18 @@ if ! [[ "$BUILDROOT_VERSION" =~ ^[0-9]{4}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
 fi
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then echo "error: JOBS must be a positive integer" >&2; exit 2; fi
 
-need=(make gcc g++ git wget curl tar gzip xz patch perl python3 rsync cpio unzip file bc bison flex)
+need=(make gcc g++ git wget curl tar gzip xz patch perl python3 rsync cpio unzip file bc bison flex glslc)
 missing=()
 for cmd in "${need[@]}"; do command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd"); done
 if ((${#missing[@]})); then
   cat >&2 <<DEPS
 Missing build tools: ${missing[*]}
+Keisho requires glslc (the shaderc command-line compiler) on the build host.
 On Ubuntu / Debian / WSL, install the host dependencies with:
   sudo apt-get update
   sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \\
     libncurses-dev cpio unzip rsync file wget curl git python3 perl \\
-    mtools dosfstools fdisk device-tree-compiler
+    mtools dosfstools fdisk device-tree-compiler glslc
 DEPS
   exit 1
 fi
