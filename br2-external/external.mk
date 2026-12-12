@@ -28,41 +28,22 @@ GALLA_OVERLAY_DIR = $(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate/overlay
 
 define GALLA_FIX_OVERLAY_PERMS
 	chmod 0755 $(GALLA_OVERLAY_DIR)/etc/init.d/S[0-9][0-9]galla-* \
-	           $(GALLA_OVERLAY_DIR)/usr/bin/galla-*
+	           $(GALLA_OVERLAY_DIR)/usr/bin/galla-* \
+	           $(GALLA_OVERLAY_DIR)/usr/sbin/galla-preinit
 endef
 TARGET_FINALIZE_HOOKS += GALLA_FIX_OVERLAY_PERMS
 
-# Keep every libretro core out of the initramfs: all cores are moved to
-# $(BINARIES_DIR)/galla/cores, which make-sdcard.sh stages for ROMS:/galla/cores and
-# make-update.sh ships in update.tar. builtin-cores.txt is intentionally empty.
-# Runs as a finalize hook (like the one above) so it needs no executable bit on the script,
-# and before the rootfs image / initramfs is generated.
+# Everything (cores, RetroArch, Dolphin, Keisho) ships in the squashfs root. Dolphin and Keisho are only
+# rearranged into /opt/<name>, the layout galla-triforce and galla-keisho run from.
 GALLA_BOARD_DIR = $(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate
 
-define GALLA_OFFLOAD_CORES
-	BINARIES_DIR="$(BINARIES_DIR)" sh $(GALLA_BOARD_DIR)/offload-cores.sh "$(TARGET_DIR)"
+define GALLA_BUNDLE_DOLPHIN
+	READELF="$(TARGET_READELF)" sh $(GALLA_BOARD_DIR)/bundle-dolphin.sh "$(TARGET_DIR)"
 endef
-TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_CORES
+TARGET_FINALIZE_HOOKS += GALLA_BUNDLE_DOLPHIN
 
-# Dolphin (Triforce): packed into $(BINARIES_DIR)/galla/dolphin.sqfs and removed from the initramfs, like the cores above.
-# make-sdcard.sh stages dolphin.sqfs for ROMS:/galla/dolphin.sqfs.
-define GALLA_OFFLOAD_DOLPHIN
-	BINARIES_DIR="$(BINARIES_DIR)" READELF="$(TARGET_READELF)" MKSQUASHFS="$(HOST_DIR)/bin/mksquashfs" \
-		sh $(GALLA_BOARD_DIR)/offload-dolphin.sh "$(TARGET_DIR)"
+# Must stay after Dolphin: that script keeps libraries which Keisho (still in usr/bin) needs.
+define GALLA_BUNDLE_KEISHO
+	READELF="$(TARGET_READELF)" sh $(GALLA_BOARD_DIR)/bundle-keisho.sh "$(TARGET_DIR)"
 endef
-TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_DOLPHIN
-
-# Keisho (Sega Model 1/2/3): binary + data packed into $(BINARIES_DIR)/galla/keisho.sqfs and removed from the initramfs.
-# make-sdcard.sh stages keisho.sqfs for ROMS:/galla/keisho.sqfs. MUST stay after GALLA_OFFLOAD_DOLPHIN: that hook keeps
-# the shared libraries that programs left in the initramfs (here: Keisho) still need, so Keisho has to be in there still.
-define GALLA_OFFLOAD_KEISHO
-	BINARIES_DIR="$(BINARIES_DIR)" READELF="$(TARGET_READELF)" MKSQUASHFS="$(HOST_DIR)/bin/mksquashfs" \
-		sh $(GALLA_BOARD_DIR)/offload-keisho.sh "$(TARGET_DIR)"
-endef
-TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_KEISHO
-
-# RetroArch executable and emulator catalogs/config are shipped on ROMS:/galla/runtime.
-define GALLA_OFFLOAD_RUNTIME
-	BINARIES_DIR="$(BINARIES_DIR)" sh $(GALLA_BOARD_DIR)/offload-runtime.sh "$(TARGET_DIR)"
-endef
-TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_RUNTIME
+TARGET_FINALIZE_HOOKS += GALLA_BUNDLE_KEISHO

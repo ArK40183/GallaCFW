@@ -98,9 +98,12 @@ BR2_PACKAGE_JQ=y
 BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
 BR2_PACKAGE_UNZIP=y
 
-BR2_TARGET_ROOTFS_CPIO=y
-BR2_TARGET_ROOTFS_CPIO_GZIP=y
-BR2_TARGET_ROOTFS_INITRAMFS=y
+# Root filesystem: squashfs on its own GALLASYS partition (not embedded in the kernel)
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
+# partx: add the ROMS partition while the root partition is mounted
+BR2_PACKAGE_UTIL_LINUX=y
+BR2_PACKAGE_UTIL_LINUX_PARTX=y
 
 # Dolphin standalone (Triforce) and what it renders in: cage on Wayland, Qt6. Verify the Qt6 / wlroots option names with
 # `make menuconfig` on your Buildroot version; galla-dolphin's Config.in selects the ones it needs.

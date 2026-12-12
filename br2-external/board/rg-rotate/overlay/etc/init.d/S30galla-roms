@@ -39,8 +39,7 @@ find_boot() {
 	return 1
 }
 
-# The boot partition holds the kernel Image and DTB. A first-boot /galla staging directory
-# is migrated to ROMS:/galla below, then the boot partition is remounted read-only.
+# The boot partition holds the kernel Image and DTB; it is remounted read-only below.
 mount_boot() {
 	bp="$(find_boot "$1")" || { echo "galla-roms: no GALLA boot partition on $1" > /dev/kmsg 2>/dev/null; return 0; }
 	mkdir -p "$BOOT"
@@ -84,7 +83,8 @@ setup() {
 		fi
 		for i in 1 2 3 4 5 6 7 8 9 10; do
 			[ -b "$part" ] && break
-			blockdev --rereadpt "$dev" 2>/dev/null
+			# the root partition is mounted, so a full table re-read is refused: add just this one
+			partx -a -n "$num" "$dev" 2>/dev/null
 			sleep 1
 		done
 		[ -b "$part" ] || { status "error: ROMS partition did not appear"; return 0; }
@@ -95,9 +95,6 @@ setup() {
 		created=1
 	fi
 
-	# Only now: while any partition of the disk is mounted, the kernel refuses to re-read the partition
-	# table (BLKRRPART returns EBUSY), so mounting the boot partition before the ROMS partition has been
-	# created would stop the new partition from ever appearing.
 	mount_boot "$disk"
 
 	: >/run/galla/mount.log
@@ -117,41 +114,13 @@ setup() {
 		fi
 	fi
 
-	# Migrate first-boot payloads from the temporary GALLA staging folder into the persistent
-	# ROMS:/galla folder. The boot partition is writable only during this one-time migration.
-	if [ -d "$BOOT/galla" ]; then
-		mkdir -p "$MNT/galla/cores" || { status "error: cannot create ROMS galla folder"; return 0; }
-		if [ -d "$BOOT/galla/cores" ]; then
-			for f in "$BOOT/galla/cores"/*_libretro.so; do
-				[ -f "$f" ] || continue
-				cp -f "$f" "$MNT/galla/cores/${f##*/}" || { status "error: core migration failed"; return 0; }
-			done
-		fi
-		if [ -f "$BOOT/galla/dolphin.sqfs" ]; then
-			cp -f "$BOOT/galla/dolphin.sqfs" "$MNT/galla/dolphin.sqfs.new" || { status "error: Dolphin migration failed"; return 0; }
-			mv -f "$MNT/galla/dolphin.sqfs.new" "$MNT/galla/dolphin.sqfs"
-		fi
-		if [ -f "$BOOT/galla/keisho.sqfs" ]; then
-			cp -f "$BOOT/galla/keisho.sqfs" "$MNT/galla/keisho.sqfs.new" || { status "error: Keisho migration failed"; return 0; }
-			mv -f "$MNT/galla/keisho.sqfs.new" "$MNT/galla/keisho.sqfs"
-		fi
-		if [ -d "$BOOT/galla/runtime" ]; then
-			mkdir -p "$MNT/galla/runtime/bin" "$MNT/galla/config" || { status "error: runtime migration setup failed"; return 0; }
-			[ ! -f "$BOOT/galla/runtime/bin/retroarch" ] || cp -f "$BOOT/galla/runtime/bin/retroarch" "$MNT/galla/runtime/bin/retroarch.new" || { status "error: RetroArch migration failed"; return 0; }
-			[ ! -f "$BOOT/galla/runtime/bin/retroarch" ] || mv -f "$MNT/galla/runtime/bin/retroarch.new" "$MNT/galla/runtime/bin/retroarch"
-			for f in retroarch.cfg cores.conf coreopts.conf; do
-				[ ! -f "$BOOT/galla/runtime/config/$f" ] || cp -f "$BOOT/galla/runtime/config/$f" "$MNT/galla/config/$f.new" || { status "error: $f migration failed"; return 0; }
-				[ ! -f "$BOOT/galla/runtime/config/$f" ] || mv -f "$MNT/galla/config/$f.new" "$MNT/galla/config/$f"
-			done
-		fi
-		sync
-		rm -rf "$BOOT/galla"
-		sync
-	fi
-	# Make the ROMS-hosted RetroArch executable available at the stable path used by launch scripts.
-	if [ -x "$MNT/galla/runtime/bin/retroarch" ]; then
-		ln -snf "$MNT/galla/runtime/bin/retroarch" /usr/bin/retroarch
-	fi
+	# RetroArch configs live on ROMS so they can be edited; seeded from the system, refreshed on a new release.
+	mkdir -p "$MNT/galla/config" "$MNT/galla/cores"
+	new=0; cmp -s /etc/galla-release "$MNT/galla/config/.release" || new=1
+	for f in retroarch.cfg cores.conf coreopts.conf; do
+		[ "$new" = 0 ] && [ -f "$MNT/galla/config/$f" ] || cp -f "/etc/galla/$f" "$MNT/galla/config/$f"
+	done
+	cp -f /etc/galla-release "$MNT/galla/config/.release" 2>/dev/null
 	mount -o remount,ro "$BOOT" 2>/dev/null || true
 
 	# no fixed system folders: drop games anywhere under roms/, at any depth

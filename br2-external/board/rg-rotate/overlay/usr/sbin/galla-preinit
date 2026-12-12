@@ -1,0 +1,12 @@
+#!/bin/sh
+# First process: put a RAM overlay over the read-only squashfs root, then start init.
+# Writes behave as they did with the old initramfs (lost at reboot).
+fail() { echo "galla-preinit: overlay failed, booting read-only" >/dev/kmsg; exec /sbin/init; }
+mount -t tmpfs tmpfs /mnt || fail
+mkdir -p /mnt/up /mnt/work /mnt/root
+mount -t overlay -o lowerdir=/,upperdir=/mnt/up,workdir=/mnt/work overlay /mnt/root || fail
+mkdir -p /mnt/root/rom
+mount -o move /dev /mnt/root/dev
+cd /mnt/root || fail
+pivot_root . rom || fail
+exec chroot . /sbin/init <dev/console >dev/console 2>&1

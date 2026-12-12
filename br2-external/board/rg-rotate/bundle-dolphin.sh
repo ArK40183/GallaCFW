@@ -1,17 +1,12 @@
 #!/bin/sh
-# Buildroot finalize hook (see external.mk): packs Dolphin, cage and everything only they need into
-# $BINARIES_DIR/galla/dolphin.sqfs and takes them out of the initramfs, so the kernel Image does not grow by
-# the size of Qt. At run time galla-triforce loop-mounts the image at /opt/dolphin.
-#
-# usage: BINARIES_DIR=<images dir> READELF=<target readelf> MKSQUASHFS=<host mksquashfs> offload-dolphin.sh <target dir>
+# Buildroot finalize hook: moves dolphin into /opt/dolphin inside the root filesystem.
+# usage: READELF=<target readelf> bundle-dolphin.sh <target dir>
 set -eu
-T="${1:?usage: offload-dolphin.sh <target dir>}"
-OUT="${BINARIES_DIR:?BINARIES_DIR is not set}/galla"
+T="${1:?usage: bundle-dolphin.sh <target dir>}"
 READELF="${READELF:?READELF is not set}"
-MKSQ="${MKSQUASHFS:-mksquashfs}"
-S="$OUT/dolphin-bundle"
+S="$T/opt/dolphin"
 
-[ -x "$T/usr/bin/dolphin-emu" ] || { echo "offload-dolphin: dolphin-emu not in target, skipping"; exit 0; }
+[ -x "$T/usr/bin/dolphin-emu" ] || { echo "bundle-dolphin: dolphin-emu not in target, skipping"; exit 0; }
 rm -rf "$S"; mkdir -p "$S/bin" "$S/lib" "$S/share" "$S/plugins"
 
 mv "$T/usr/bin/dolphin-emu" "$S/bin/"
@@ -76,7 +71,7 @@ for g in 'libQt6*' 'libwlroots*' 'libseat*' 'libinput*' 'libxkbcommon*' 'libpixm
 	for f in "$T"/usr/lib/$g "$T"/lib/$g; do
 		[ -e "$f" ] || [ -L "$f" ] || continue
 		b="${f##*/}"
-		case "$keepfam" in *" ${b%%.so*} "*) echo "offload-dolphin: keeping $b in the initramfs (still needed outside the bundle)"; continue ;; esac
+		case "$keepfam" in *" ${b%%.so*} "*) echo "bundle-dolphin: keeping $b in the initramfs (still needed outside the bundle)"; continue ;; esac
 		rm -f "$f"
 	done
 done
@@ -91,12 +86,10 @@ for d in usr/bin usr/sbin bin sbin usr/lib/libretro; do
 	for f in $(find "$T/$d" -type f); do
 		for n in $("$READELF" -d "$f" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
 			case " $base_all " in *" $n "*) continue ;; esac
-			[ -e "$T/usr/lib/$n" ] || [ -e "$T/lib/$n" ] || [ -e "$T/usr/lib64/$n" ] || [ -e "$T/lib64/$n" ] || { echo "offload-dolphin: ERROR ${f#$T} needs $n, which is not in the initramfs" >&2; bad=1; }
+			[ -e "$T/usr/lib/$n" ] || [ -e "$T/lib/$n" ] || [ -e "$T/usr/lib64/$n" ] || [ -e "$T/lib64/$n" ] || { echo "bundle-dolphin: ERROR ${f#$T} needs $n, which is not in the initramfs" >&2; bad=1; }
 		done
 	done
 done
 [ "$bad" = 0 ] || exit 1
 
-rm -f "$OUT/dolphin.sqfs"
-"$MKSQ" "$S" "$OUT/dolphin.sqfs" -noappend -comp zstd -Xcompression-level 12 -all-root -quiet
-echo "offload-dolphin: dolphin.sqfs $(du -h "$OUT/dolphin.sqfs" | cut -f1) ($(ls "$S/lib" | wc -l) libs, $(ls "$S/bin" | tr '\n' ' '))"
+echo "bundle-dolphin: installed to /opt/dolphin"

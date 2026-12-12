@@ -142,18 +142,12 @@ make -C "$BUILDROOT_DIR" O="$OUTPUT_DIR" BR2_EXTERNAL="$ROOT/br2-external" -j"$J
 say "Checking the display driver is in the kernel"
 bash "$ROOT/scripts/check-display.sh" "$OUTPUT_DIR"
 
-say "Checking generated initramfs script permissions"
-if [[ -s "$OUTPUT_DIR/images/rootfs.cpio.gz" ]]; then
-  gzip -dc "$OUTPUT_DIR/images/rootfs.cpio.gz" | cpio -itv 2>/dev/null \
-    | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-' > "$OUTPUT_DIR/galla-permissions.txt" || true
-  [[ -s "$OUTPUT_DIR/galla-permissions.txt" ]] || { echo "error: no GallaOS scripts found in initramfs" >&2; exit 1; }
-  if grep -v '^-rwx' "$OUTPUT_DIR/galla-permissions.txt"; then
-    echo "error: one or more GallaOS scripts are not executable in the initramfs" >&2
-    exit 1
-  fi
-else
-  echo "error: missing $OUTPUT_DIR/images/rootfs.cpio.gz" >&2
-  exit 1
+say "Checking root filesystem script permissions"
+"$OUTPUT_DIR/host/bin/unsquashfs" -ll "$OUTPUT_DIR/images/rootfs.squashfs" \
+  | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-|usr/sbin/galla-' > "$OUTPUT_DIR/galla-permissions.txt" \
+  || { echo "error: no GallaOS scripts found in rootfs" >&2; exit 1; }
+if grep -v '^[-l]rwx' "$OUTPUT_DIR/galla-permissions.txt"; then
+  echo "error: one or more GallaOS scripts are not executable" >&2; exit 1
 fi
 
 say "Assembling release artifacts"
@@ -162,16 +156,14 @@ cp "$OUTPUT_DIR/images/Image" "$ARTIFACT_DIR/"
 DTB_FILE="$(find "$OUTPUT_DIR/images" -name 'ums512-rg-rotate.dtb' -type f -print -quit)"
 [[ -n "$DTB_FILE" ]] || { echo "error: ums512-rg-rotate.dtb not found" >&2; exit 1; }
 cp "$DTB_FILE" "$ARTIFACT_DIR/"
-cp "$OUTPUT_DIR/images/rootfs.cpio.gz" "$ARTIFACT_DIR/"
+cp "$OUTPUT_DIR/images/rootfs.squashfs" "$ARTIFACT_DIR/"
 UBOOT_IMG="${UBOOT_IMG:-}"
 UBOOT_IMG="$UBOOT_IMG" ALLOW_NO_UBOOT="${ALLOW_NO_UBOOT:-0}" \
   bash "$ROOT/scripts/make-sdcard.sh" "$OUTPUT_DIR/images" "$ARTIFACT_DIR/galla-sdcard.img"
 gzip -f -9 "$ARTIFACT_DIR/galla-sdcard.img"
-bash "$ROOT/scripts/make-update.sh" "$OUTPUT_DIR/images" "$ARTIFACT_DIR/update.tar" \
-  "$(cat "$OVERLAY/etc/galla-release")"
-(cd "$ARTIFACT_DIR" && sha256sum Image ums512-rg-rotate.dtb rootfs.cpio.gz galla-sdcard.img.gz update.tar > SHA256SUMS)
+(cd "$ARTIFACT_DIR" && sha256sum Image ums512-rg-rotate.dtb rootfs.squashfs galla-sdcard.img.gz > SHA256SUMS)
 
 say "Build complete"
 printf 'Artifacts: %s\n' "$ARTIFACT_DIR"
 ls -lh "$ARTIFACT_DIR"
-printf '\nFlash galla-sdcard.img.gz to an SD card, or copy update.tar to ROMS:/update/update.tar.\n'
+printf '\nFlash galla-sdcard.img.gz to an SD card.\n'

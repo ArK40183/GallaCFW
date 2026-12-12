@@ -1,7 +1,0 @@
-# Intentionally empty: ALL libretro cores are stored outside the kernel initramfs.
-# Buildroot's finalize hook moves every *_libretro.so from /usr/lib/libretro to
-# output/images/galla/cores/. make-sdcard.sh stages them for first-boot migration
-# into ROMS:/galla/cores, where the runtime core loader searches.
-#
-# Do not add core filenames here unless you explicitly want them embedded in
-# the kernel Image (which increases boot-time RAM usage).

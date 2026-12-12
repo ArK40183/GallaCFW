@@ -272,6 +272,7 @@ run() {
 }
 
 case "$1" in
-  start) run ;;
+  # disabled: update.tar cannot replace the GALLASYS root partition; update by reflashing
+  start) : ;;
 esac
 exit 0

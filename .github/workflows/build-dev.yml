@@ -159,11 +159,11 @@ jobs:
       - name: Verify the display driver is in the kernel
         run: bash scripts/check-display.sh "$PWD/out"
 
-      - name: Verify exec bits in the initramfs
+      - name: Verify exec bits in the rootfs
         run: |
-          zcat out/images/rootfs.cpio.gz | cpio -itv 2>/dev/null | grep -E 'etc/init\.d/S[0-9]+|usr/bin/galla-' | tee perms.txt
+          out/host/bin/unsquashfs -ll out/images/rootfs.squashfs | grep -E 'etc/init\.d/S[0-9]+|usr/s?bin/galla-' | tee perms.txt
           [ -s perms.txt ] || { echo "::error::no galla files found in rootfs"; exit 1; }
-          if grep -v '^-rwx' perms.txt; then
+          if grep -v '^[-l]rwx' perms.txt; then
             echo "::error::some galla scripts are not executable in the rootfs"; exit 1
           fi
 
@@ -172,14 +172,10 @@ jobs:
           mkdir -p artifacts
           cp out/images/Image artifacts/
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
-          test -s out/images/rootfs.cpio.gz
-          cp out/images/rootfs.cpio.gz artifacts/
-          [ -f out/images/galla/dolphin.sqfs ] && cp out/images/galla/dolphin.sqfs artifacts/
-          [ -f out/images/galla/keisho.sqfs ] && cp out/images/galla/keisho.sqfs artifacts/
+          test -s out/images/rootfs.squashfs
+          cp out/images/rootfs.squashfs artifacts/
           UBOOT_IMG="$PWD/uboot.img" bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
           gzip -9 artifacts/galla-sdcard.img
-          # drop on the card as ROMS:/update/update.tar, then reboot
-          bash scripts/make-update.sh out/images artifacts/update.tar "$(cat br2-external/board/rg-rotate/overlay/etc/galla-release)"
           (cd artifacts && sha256sum * > SHA256SUMS)
           ls -lh artifacts
 
