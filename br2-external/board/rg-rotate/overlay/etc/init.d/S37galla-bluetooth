@@ -1,8 +1,8 @@
 #!/bin/sh
 # Bluetooth: restore the pairings from the card, then bring the adapter up in the background (see galla-bluetooth).
 case "$1" in
-  start) /usr/bin/galla-bluetooth restore >/dev/null 2>&1
-         /usr/bin/galla-bluetooth boot >/dev/null 2>&1 & ;;
+  start) ( /usr/bin/galla-bluetooth restore >/dev/null 2>&1
+           /usr/bin/galla-bluetooth boot >/dev/null 2>&1 ) & ;;   # off the critical path: the launcher does not wait for the card read
   stop)  /usr/bin/galla-bluetooth save >/dev/null 2>&1
          killall bluetoothd hciattach 2>/dev/null ;;
 esac

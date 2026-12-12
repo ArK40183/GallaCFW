@@ -1,0 +1,19 @@
+#!/bin/sh
+# Warm the page cache with the big files the first game launch needs (Mesa's GPU driver and the GL/EGL/GBM/SDL/ALSA
+# libraries, which sit in the compressed OS image, and the RetroArch binary on the card), in the background and at the lowest
+# priority, a few seconds after the launcher is up. The first launch after a boot then does not have to decompress and read
+# them from the SD card. Skipped when RAM is short. Files that do not exist are ignored.
+case "$1" in
+  start)
+	(
+		sleep 3
+		avail="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)"
+		[ -n "$avail" ] && [ "$avail" -lt 700000 ] && exit 0
+		n=""; command -v nice >/dev/null 2>&1 && n="nice -n 19"
+		exec $n cat /usr/lib/dri/*_dri.so /usr/lib/libgallium*.so* /usr/lib/libEGL.so* /usr/lib/libGLESv2.so* \
+			/usr/lib/libgbm.so* /usr/lib/libdrm*.so* /usr/lib/libSDL2*.so* /usr/lib/libasound.so* \
+			/usr/bin/retroarch >/dev/null 2>&1
+	) &
+	;;
+esac
+exit 0

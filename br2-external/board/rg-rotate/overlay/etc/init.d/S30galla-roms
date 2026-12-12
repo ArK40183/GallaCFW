@@ -62,12 +62,14 @@ setup() {
 	mkdir -p /run/galla "$MNT"
 
 	disk=""
-	for i in 1 2 3 4 5 6 7 8 9 10; do
+	for i in $(seq 1 50); do      # up to ~10 s, polled every 0.2 s so a card that shows up early is not left waiting for a whole second
 		disk="$(find_disk)" && break
-		sleep 1
+		sleep 0.2
 	done
 	[ -n "$disk" ] || { status "no-sd"; return 0; }
 	dev=/dev/$disk
+	# bigger read-ahead on the card (default 128 KB): faster loading of the OS image, cores and ROMs
+	echo 1024 > "/sys/class/block/$disk/queue/read_ahead_kb" 2>/dev/null
 	created=0; repaired=0
 
 	if pn="$(find_roms "$disk")"; then
@@ -169,7 +171,7 @@ setup() {
 		[ "$lm" = Custom ] && /usr/bin/galla-display custom >/dev/null 2>&1 &
 	fi
 	# what the display did during boot, for when the panel shows garbage: ROMS:/galla/display-boot.log
-	{
+	( {
 		echo "== dmesg (display / memory / initramfs lines) =="
 		dmesg 2>/dev/null | grep -i -E 'drm|sprd|dpu|dsi|panel|backlight|pwm|framebuffer|fb[0-9]|simple|reserved|initramfs|unpack|Freeing' | tail -n 150
 		echo "== /dev =="; ls -l /dev/fb* /dev/dri/* 2>&1
@@ -179,7 +181,7 @@ setup() {
 		for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && { printf '%s: ' "${c##*/}"; cat "$c/status"; cat "$c/modes" 2>/dev/null | head -n3; }; done
 		echo "== iomem reserved =="; grep -i -E 'reserved|framebuffer|Kernel' /proc/iomem 2>&1
 		echo "== cmdline =="; cat /proc/cmdline
-	} > "$MNT/galla/display-boot.log" 2>&1
+	} > "$MNT/galla/display-boot.log" 2>&1 ) &
 	[ "$created" = 1 ] && status "created" || status "ok"
 }
 

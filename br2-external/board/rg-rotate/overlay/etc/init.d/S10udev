@@ -1,11 +1,12 @@
 #!/bin/sh
-# Replaces eudev's script: it waits up to 30 s for device events to settle, this waits 3.
+# Replaces eudev's script: it waits up to 30 s for device events to settle; this queues the events and S98galla-settle waits (max 3 s).
 case "$1" in
   start)
 	/sbin/udevd -d || exit 1
 	udevadm trigger --type=subsystems --action=add
 	udevadm trigger --type=devices --action=add
-	udevadm settle --timeout=3
+	# no settle here: S98galla-settle waits for the event queue once everything else has started, so the wait overlaps
+	# with S30-S40 instead of stalling the start of them
 	;;
   stop) udevadm control --exit ;;
   restart|reload) udevadm control --reload ;;

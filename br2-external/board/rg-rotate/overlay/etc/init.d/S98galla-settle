@@ -1,0 +1,8 @@
+#!/bin/sh
+# Wait (at most 3 s) for udev to finish the events S10udev queued. This used to be a blocking wait inside S10udev, before
+# anything else could start; here it runs after S30-S40, which were busy for that long anyway, so it usually returns at once.
+# It still guarantees that device nodes and udev tags are in place before the launcher starts.
+case "$1" in
+  start) udevadm settle --timeout=3 ;;
+esac
+exit 0
