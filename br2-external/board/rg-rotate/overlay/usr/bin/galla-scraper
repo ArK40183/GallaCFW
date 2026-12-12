@@ -1,0 +1,150 @@
+#!/bin/sh
+# galla-scraper: fetch box artwork from SteamGridDB for the games on the card.
+#
+#   galla-scraper run      scrape every game of the selected systems (runs in the foreground; the launcher starts it
+#                          in the background and stops it with SIGTERM)
+#   galla-scraper status   print the progress line (what the launcher shows on Configuration > Scraper)
+#
+# Settings live in ROMS:/galla/scraper.cfg, written by the launcher (key=..., systems=gb gba ...; no "systems" line,
+# or an empty one, means every system). Optional extra lines you can add by hand:
+#   styles=alternate,material      SteamGridDB style filter (comma separated)
+#   dimensions=600x900,512x512     SteamGridDB size filter (comma separated)
+#   overwrite=1                    replace artwork that already exists (default: games that have art are skipped)
+#
+# Artwork goes where the launcher looks for it: ROMS:/artwork/<same path as the ROM under roms/>.png, with the ROM's
+# own extension kept (roms/gb/x/mario.gb -> artwork/gb/x/mario.gb.png). Games that already have artwork are skipped.
+#
+# Status line (tab separated):  state  done  total  saved  missing  current-game
+#   state = running | done | stopped | badkey | nokey | nonet
+# Exit codes: 0 finished, 2 no key, 3 key rejected, 5 no connection.
+
+ROMS=/mnt/ROMS
+GALLA=$ROMS/galla
+CFG=$GALLA/scraper.cfg
+CORES=$GALLA/config/cores.conf
+OVR=$GALLA/overrides
+ROMDIR=$ROMS/roms
+ARTDIR=$ROMS/artwork
+RUN=/run/galla
+STATUS=$RUN/scraper-status
+LIST=$RUN/scraper-list
+TMP=$RUN/scraper-dl
+API=https://www.steamgriddb.com/api/v2
+
+[ -r "$CORES" ] || CORES=/etc/galla/cores.conf
+
+cfg() { sed -n "s/^$1=//p" "$CFG" 2>/dev/null | head -n 1 | tr -d '\r'; }
+
+status() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "${2:-0}" "${3:-0}" "${4:-0}" "${5:-0}" "$6" > "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
+
+if [ "$1" = status ]; then
+	cat "$STATUS" 2>/dev/null || printf 'idle\t0\t0\t0\t0\t\n'
+	exit 0
+fi
+[ "$1" = run ] || { echo "usage: galla-scraper run|status" >&2; exit 2; }
+
+mkdir -p "$RUN" "$ARTDIR"
+KEY=$(cfg key)
+[ -n "$KEY" ] || { status nokey; exit 2; }
+
+# curl wrapper: prints the HTTP status on the last line, body in $TMP.json
+api() {   # api <path-and-query>
+	curl -sL --connect-timeout 10 --max-time 30 -H "Authorization: Bearer $KEY" -o "$TMP.json" -w '%{http_code}' "$API$1" 2>/dev/null
+}
+
+uri() { printf '%s' "$1" | jq -sRr @uri; }
+
+# "Super Mario 64 (USA) [!].z64" -> "Super Mario 64"; "Legend of Zelda, The" -> "The Legend of Zelda"
+clean_name() {
+	printf '%s' "$1" | sed -e 's/\.[A-Za-z0-9]\{1,4\}$//' -e 's/[_.]/ /g' \
+		-e 's/([^)]*)//g' -e 's/\[[^]]*\]//g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//' \
+		-e 's/^\(.*\), \(The\|A\|An\)$/\2 \1/' -e 's/^\(.*\), \(The\|A\|An\) - \(.*\)$/\2 \1 - \3/'
+}
+
+# the launcher's own name for a game (Select > Rename), if the user set one
+ovr_name() { [ -r "$OVR" ] && awk -F'\t' -v p="$1" '$1 == p && $2 != "" { print $2; exit }' "$OVR"; }
+
+has_art() { for e in png jpg jpeg; do [ -s "$ARTDIR$1.$e" ] && return 0; done; return 1; }
+
+# ---- 1. which systems, and which ROM files belong to them
+SELECTED=$(cfg systems)
+: > "$LIST"
+while IFS='|' read -r dir name tag core exts; do
+	case "$dir" in ''|'#'*) continue ;; esac
+	if [ -n "$SELECTED" ]; then
+		case " $SELECTED " in *" $dir "*) ;; *) continue ;; esac
+	fi
+	[ -d "$ROMDIR/$dir" ] || continue
+	find "$ROMDIR/$dir" -type f 2>/dev/null | while IFS= read -r f; do
+		ext=".$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"
+		case " $exts " in *" $ext "*) ;; *) continue ;; esac
+		case "$ext" in .bin) [ -e "${f%.*}.cue" ] && continue ;; esac   # a track of a CD image, not a game
+		printf '%s\n' "$f"
+	done >> "$LIST"
+done < "$CORES"
+sort -u "$LIST" -o "$LIST"
+TOTAL=$(wc -l < "$LIST" | tr -d ' ')
+
+STYLES=$(cfg styles); DIMS=$(cfg dimensions); OVERWRITE=$(cfg overwrite)
+GQ="mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false"
+[ -n "$STYLES" ] && GQ="$GQ&styles=$STYLES"
+[ -n "$DIMS" ] && GQ="$GQ&dimensions=$DIMS"
+
+stop() { status stopped "$DONE" "$TOTAL" "$SAVED" "$MISSING"; rm -f "$LIST" "$TMP.json" "$TMP.img"; exit 0; }
+trap stop TERM INT
+
+DONE=0; SAVED=0; MISSING=0; FAILS=0
+
+# ---- 2. check the key and the connection before touching anything
+status running 0 "$TOTAL" 0 0 "Connecting"
+code=$(api "/search/autocomplete/mario")
+case "$code" in
+	401|403) status badkey 0 "$TOTAL" 0 0; exit 3 ;;
+	200) ;;
+	*) status nonet 0 "$TOTAL" 0 0; exit 5 ;;
+esac
+
+# ---- 3. one game at a time
+while IFS= read -r f; do
+	DONE=$((DONE + 1))
+	rel=${f#$ROMDIR}
+	base=${f##*/}
+	if [ "$OVERWRITE" != 1 ] && has_art "$rel"; then continue; fi
+	name=$(ovr_name "$f"); [ -n "$name" ] || name=$(clean_name "$base")
+	[ -n "$name" ] || { MISSING=$((MISSING + 1)); continue; }
+	status running "$DONE" "$TOTAL" "$SAVED" "$MISSING" "$name"
+
+	# find the game
+	code=$(api "/search/autocomplete/$(uri "$name")")
+	if [ "$code" = 401 ] || [ "$code" = 403 ]; then status badkey "$DONE" "$TOTAL" "$SAVED" "$MISSING"; exit 3; fi
+	if [ "$code" != 200 ]; then
+		FAILS=$((FAILS + 1))
+		[ "$FAILS" -ge 3 ] && { status nonet "$DONE" "$TOTAL" "$SAVED" "$MISSING"; exit 5; }
+		MISSING=$((MISSING + 1)); continue
+	fi
+	FAILS=0
+	id=$(jq -r --arg n "$name" '.data // [] | (map(select((.name | ascii_downcase) == ($n | ascii_downcase))) + .) | .[0].id // empty' "$TMP.json" 2>/dev/null)
+	[ -n "$id" ] || { MISSING=$((MISSING + 1)); continue; }
+
+	# best grid: PNG first (keeps transparency), then the highest score
+	code=$(api "/grids/game/$id?$GQ")
+	[ "$code" = 200 ] || { MISSING=$((MISSING + 1)); continue; }
+	url=$(jq -r '.data // [] | sort_by([((.url | test("\\.png$"; "i")) | not), -(.score // 0)]) | .[0].url // empty' "$TMP.json" 2>/dev/null)
+	[ -n "$url" ] || { MISSING=$((MISSING + 1)); continue; }
+
+	ext=png
+	case "$(printf '%s' "$url" | tr 'A-Z' 'a-z')" in *.jpg|*.jpeg) ext=jpg ;; esac
+	if curl -sfL --connect-timeout 10 --max-time 60 -o "$TMP.img" "$url" 2>/dev/null && [ -s "$TMP.img" ]; then
+		out="$ARTDIR$rel.$ext"
+		mkdir -p "${out%/*}"
+		rm -f "$ARTDIR$rel.png" "$ARTDIR$rel.jpg" "$ARTDIR$rel.jpeg"      # never leave an older file that would win over the new one
+		mv -f "$TMP.img" "$out" && SAVED=$((SAVED + 1)) || MISSING=$((MISSING + 1))
+	else
+		MISSING=$((MISSING + 1))
+	fi
+	sleep 0.2 2>/dev/null || true                                           # be gentle with the API
+done < "$LIST"
+
+rm -f "$LIST" "$TMP.json" "$TMP.img"
+status done "$DONE" "$TOTAL" "$SAVED" "$MISSING"
+exit 0
