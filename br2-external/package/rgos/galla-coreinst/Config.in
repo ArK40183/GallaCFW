@@ -1,8 +1,0 @@
-config BR2_PACKAGE_GALLA_COREINST
-	bool "galla-coreinst"
-	help
-	  Core installer backend. Every system ships with one libretro core;
-	  this lists the alternatives (corelist.conf), installs one from the
-	  SD card (ROMS:/cores) into ROMS:/galla/cores, and records which core
-	  a system uses by default. The launcher's Applications > Core
-	  Installer screen and galla-session both use it.

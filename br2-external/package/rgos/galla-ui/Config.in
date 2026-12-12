@@ -1,9 +1,0 @@
-config BR2_PACKAGE_GALLA_UI
-	bool "galla-ui"
-	select BR2_PACKAGE_SDL2
-	select BR2_PACKAGE_SDL2_IMAGE
-	select BR2_PACKAGE_GALLA_COREINST
-	help
-	  Galla's pixel-art game launcher frontend (SDL2/KMSDRM),
-	  drawn on a 240x240 integer-scaled canvas for the 1:1 RG Rotate
-	  screen. The font and icons are built in, no TTF needed.

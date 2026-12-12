@@ -1,8 +1,4 @@
-# Packages were relocated from package/galla to package/rgos. Exclude
-# every legacy package/galla makefile so stale files in an existing checkout
-# cannot register a relocated Buildroot package more than once.
-GALLA_EXTERNAL_PACKAGE_MKS = $(filter-out $(BR2_EXTERNAL_GALLA_PATH)/package/galla/%,$(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
-include $(sort $(GALLA_EXTERNAL_PACKAGE_MKS))
+include $(sort $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*.mk) $(wildcard $(BR2_EXTERNAL_GALLA_PATH)/package/*/*/*/*.mk))
 
 # Shared recipe for libretro cores (package/emulators/libretro/galla-core-*). $(1) = makefile name (default Makefile), $(2) = optional extra
 # compiler flags appended after Buildroot's (e.g. -O3, which then wins over its -O2). Defined here rather
