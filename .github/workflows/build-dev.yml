@@ -176,6 +176,7 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" artifacts/
           test -s out/images/rootfs.squashfs
           cp out/images/rootfs.squashfs artifacts/
+          bash scripts/make-update.sh out/images artifacts/update.tar "$GALLA_VERSION"
           UBOOT_IMG="$PWD/uboot.img" bash scripts/make-sdcard.sh out/images artifacts/galla-sdcard.img
           gzip -9 artifacts/galla-sdcard.img
           (cd artifacts && sha256sum * > SHA256SUMS)
