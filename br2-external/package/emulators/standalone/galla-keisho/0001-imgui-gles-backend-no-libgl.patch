@@ -1,0 +1,17 @@
+diff --git a/cmake/Dependencies.cmake b/cmake/Dependencies.cmake
+index f8c308c..3e74201 100644
+--- a/cmake/Dependencies.cmake
++++ b/cmake/Dependencies.cmake
+@@ -435,7 +435,11 @@ else()
+             "${SM2_IMGUI_DIR}"
+             "${SM2_IMGUI_DIR}/backends"
+         )
+-        target_link_libraries(sm2_imgui_gles PUBLIC SDL3::SDL3)
++        # Without IMGUI_IMPL_OPENGL_ES3 the backend falls back to its bundled desktop-GL loader, which dlopen()s
++        # libGL.so and fails on a GLES-only system ("Failed to initialize OpenGL loader!"). Build it against the
++        # GLES3 headers and libGLESv2 instead.
++        target_compile_definitions(sm2_imgui_gles PRIVATE IMGUI_IMPL_OPENGL_ES3)
++        target_link_libraries(sm2_imgui_gles PUBLIC SDL3::SDL3 GLESv2)
+         if(NOT MSVC)
+             target_compile_options(sm2_imgui_gles PRIVATE -w)
+         endif()
