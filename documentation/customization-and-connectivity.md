@@ -44,3 +44,15 @@ Configuration > Bluetooth has an on/off switch, the connected device, **Paired d
 The frontend exposes Bluetooth under **Configuration > Bluetooth**. It provides an on/off control, connected-device status, a **Paired Devices** list (A connects or disconnects; X forgets), and **Add Device** to scan and pair nearby devices. Pairing is intended for devices that do not require a PIN, such as many gamepads, keyboards, and mice.
 
 The frontend calls `/usr/bin/galla-bluetooth`; the system-side service and BlueZ configuration must be present for these controls to work. The on/off flag and saved pairing data are stored on the ROMS partition as described by the GallaOS runtime implementation.
+
+## Scraper (artwork)
+
+**Configuration > Scraper** downloads cover art from [SteamGridDB](https://www.steamgriddb.com) for your games:
+
+- **SteamGridDB key:** press A and type your API key on the on-screen keyboard (create one under *Preferences > API* on steamgriddb.com). It is stored in `ROMS:/galla/scraper.cfg`.
+- **Systems:** A opens a list; A toggles **All systems** or any individual systems.
+- **Start scraping:** needs Wi-Fi (see above). It runs in the background, the page shows progress, and the same row turns into **Stop scraping**. Games that already have art are skipped.
+
+Each game is looked up by its cleaned file name (or the name you gave it with Select > Rename) and the best match is saved to `ROMS:/artwork/<same path as the ROM>.png`, e.g. `ROMS:/roms/n64/Super Mario 64.z64` gets `ROMS:/artwork/n64/Super Mario 64.z64.png`. PNG is preferred (it keeps transparency), otherwise JPEG is saved as `.jpg`.
+
+The work is done by `/usr/bin/galla-scraper` (`run|status`; needs `curl` and `jq`, both in the image). SteamGridDB has no dedicated "3D box" category, so the script takes the best-scored grid. To steer it, add optional lines to `ROMS:/galla/scraper.cfg`: `styles=alternate,material`, `dimensions=600x900,512x512`, `overwrite=1`. The launcher keeps these lines when it saves.
