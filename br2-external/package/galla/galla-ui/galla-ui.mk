@@ -1,7 +1,8 @@
-GALLA_UI_VERSION = main
-GALLA_UI_SITE = https://github.com/GallaOS/GallaOS-Frontend.git
-GALLA_UI_SITE_METHOD = git
-GALLA_UI_GIT_SUBMODULES = NO
+# Built from the local launcher folder next to this repository (GallaOS-Frontend-main), not from GitHub.
+# After editing the launcher again, run "make galla-ui-dirclean" in the output folder so it is copied afresh.
+GALLA_UI_VERSION = local
+GALLA_UI_SITE = $(BR2_EXTERNAL_GALLA_PATH)/../../GallaOS-Frontend-main
+GALLA_UI_SITE_METHOD = local
 GALLA_UI_DEPENDENCIES = sdl2 sdl2_image
 
 # The font header is also consumed by the display and game-menu packages.
