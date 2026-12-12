@@ -118,15 +118,34 @@ gpu_fault() {
 	dmesg 2>/dev/null | tail -n +"$(($1 + 1))" | grep -i -E "panfrost|gpu sched|drm_sched|mali" | grep -i -E "fault|timeout|error|fail|reset|hang" | head -5
 }
 
+# Play time per game, for Information > Activity Tracker: ROMS:/galla/playtime, "<seconds>\t<rom path>" per line.
+# Timed with the uptime clock, so setting the date or time does not change it.
+PLAYTIME=/mnt/ROMS/galla/playtime
+tgame=""
+uptime_s() { cut -d. -f1 /proc/uptime; }
+add_playtime() {
+	[ -n "$tgame" ] || return 0
+	secs=$(($(uptime_s) - tstart))
+	if [ "$secs" -ge 10 ]; then                  # shorter than this = the game did not really start
+		{ cat "$PLAYTIME" 2>/dev/null; } | P="$tgame" S="$secs" awk -F'\t' '
+			$2 == ENVIRON["P"] { total += $1; next }
+			{ print }
+			END { printf "%d\t%s\n", total + ENVIRON["S"], ENVIRON["P"] }' >"$PLAYTIME.new" 2>/dev/null &&
+			mv -f "$PLAYTIME.new" "$PLAYTIME" 2>/dev/null && sync
+	fi
+	tgame=""
+}
 
 repjob=""
 while :; do
+	add_playtime      # the game that just ended, however it was run; before the launcher reads the file
 	rm -f /run/galla/launch
 	/usr/bin/galla-ui
 	rc=$?
 
 	if [ -s /run/galla/launch ]; then
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
+		case "$sys" in app|retroarch) ;; *) tgame="$rom"; tstart=$(uptime_s) ;; esac
 		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
 		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
 		# a standalone emulator picked as the Core of a game or folder ("@galla-triforce" = Dolphin, "@galla-keisho" = Keisho)

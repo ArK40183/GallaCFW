@@ -45,6 +45,10 @@ The frontend exposes Bluetooth under **Configuration > Bluetooth**. It provides 
 
 The frontend calls `/usr/bin/galla-bluetooth`; the system-side service and BlueZ configuration must be present for these controls to work. The on/off flag and saved pairing data are stored on the ROMS partition as described by the GallaOS runtime implementation.
 
+## Play time
+
+**Information > Activity Tracker** shows each game's play count and total play time. Time is recorded in `ROMS:/galla/playtime` when you exit a game; sessions under 10 seconds are ignored, and a session ended by powering off from inside the game is not counted.
+
 ## Scraper (artwork)
 
 **Configuration > Scraper** downloads cover art for your games:
