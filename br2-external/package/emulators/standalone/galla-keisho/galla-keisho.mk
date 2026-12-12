@@ -8,6 +8,10 @@
 #  - GLES flavour: the Mali-G52 / Panfrost only has OpenGL ES, so build the ES 3.1 backend and not the desktop GL 4.3 one
 #    (the two are mutually exclusive). Vulkan is off. The software renderer is always built and is what galla-keisho
 #    defaults to: Keisho's README recommends it on anything without a strong GPU.
+#  - 0001-imgui-gles-backend-no-libgl.patch: Keisho's ImGui GLES backend is built without IMGUI_IMPL_OPENGL_ES3, so ImGui
+#    falls back to its desktop-GL loader, which dlopen()s libGL.so (not present here, Mesa is GLES/EGL only) and fails with
+#    "Failed to initialize OpenGL loader!" followed by a SIGSEGV at start-up, even with the software renderer. Drop the patch
+#    once upstream fixes it.
 #  - glslc runs on the build host (compiles and lints the shaders). It is installed
 #    by the native/CI host-dependency setup, not as a Buildroot target package.
 #  - m68kmake (68000 opcode table generator) is built for the host by Keisho's own CMake, nothing to do here.
