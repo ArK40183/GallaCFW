@@ -22,7 +22,7 @@ Shaders are found automatically, with nothing to register:
 - **On the SD card:** drop a single-pass `.glsl`, plus any files it uses, into `ROMS:/galla/shaders/`. A bare `.glsl` gets a single-pass preset generated for it. A card shader with the same name as a built-in one replaces it.
 - **In the source tree:** put the same files in `br2-external/board/rg-rotate/overlay/usr/share/galla/shaders/`.
 
-The menu name is the file name (`my-shader.glsl` shows as "My shader"). To set a nicer one, put `// galla-name: My Shader` in the first lines of the `.glsl`. Shaders must be GLSL ES 1.00 (see `lcd-grid.glsl` for the layout). At game start `galla-session` copies both folders into `/run/galla/shaders`, which RetroArch cycles through.
+The menu name is the file name (`my-shader.glsl` shows as "My shader"). To set a nicer one, put `// galla-name: My Shader` in the first lines of the `.glsl`. Shaders must be GLSL ES 1.00 (see `lcd-grid.glsl` for the layout). They apply to hardware-rendered cores (N64, Dreamcast) too, because RetroArch is built with GLES3 support (`--enable-opengles3`). At game start `galla-session` copies both folders into `/run/galla/shaders`, which RetroArch cycles through.
 
 ## Boot logo
 
