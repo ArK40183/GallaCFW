@@ -2,7 +2,9 @@
 # Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
-#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]  [keisho.sqfs]  [runtime.tar]
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [rootfs.squashfs]  [cores.tar]  [dolphin.sqfs]  [keisho.sqfs]  [runtime.tar]
+# rootfs.squashfs (optional, always present in CI builds) is the OS itself; it replaces the GALLASYS partition. That is the one
+# step that is not atomic (see galla-apply-rootfs): it runs last, from RAM, and verifies by reading the partition back.
 # dolphin.sqfs (optional) is the Triforce add-on; it replaces ROMS:/galla/dolphin.sqfs.
 # keisho.sqfs (optional) is Keisho (Sega Model 1/2/3); it replaces ROMS:/galla/keisho.sqfs.
 # cores.tar (optional) holds all offloaded libretro cores; they replace ROMS:/galla/cores.
@@ -20,6 +22,8 @@ LOG=$UPD/update.log
 DTB=ums512-rg-rotate.dtb
 MIN_BATT=25
 WD=""
+KEEP_WD=0    # 1 = leave the watchdog feeder running (the root partition is about to be rewritten; nobody may stop it)
+RAM=/run/galla-upd
 BOOT_PRE=0   # 1 = S30galla-roms already mounted the boot partition (read-only); we remount it rw and put it back
 
 log() {
@@ -59,7 +63,7 @@ cleanup() {
 	else
 		umount "$BOOT" 2>/dev/null
 	fi
-	[ -n "$WD" ] && kill "$WD" 2>/dev/null
+	[ -n "$WD" ] && [ "$KEEP_WD" = 0 ] && kill "$WD" 2>/dev/null
 	WD=""
 }
 
@@ -86,10 +90,34 @@ batt_ok() {
 
 sum_of() { sha256sum < "$1" | cut -d' ' -f1; }
 
+# Copy busybox, the dynamic loader and the libs busybox links against into tmpfs and prove they run from there.
+prepare_ram() {
+	rm -rf "$RAM"; mkdir -p "$RAM/lib" || return 1
+	cp -L /usr/bin/galla-apply-rootfs "$RAM/galla-apply-rootfs" || return 1
+	cp -L "$(command -v busybox)" "$RAM/busybox" || return 1
+	ld=""
+	for l in /lib/ld-linux-aarch64.so.1 /lib/ld-musl-aarch64.so.1; do [ -e "$l" ] && { ld="$l"; break; }; done
+	[ -n "$ld" ] || return 1
+	cp -L "$ld" "$RAM/ld" || return 1
+	for l in /lib/libc.so* /lib/libm.so* /lib/libresolv.so* /lib/libcrypt.so* /lib/libdl.so* /lib/libpthread.so* /lib/librt.so* \
+	         /lib/libgcc_s.so* /usr/lib/libc.so* /usr/lib/libm.so* /usr/lib/libresolv.so* /usr/lib/libcrypt.so*; do
+		[ -e "$l" ] && cp -L "$l" "$RAM/lib/${l##*/}"
+	done
+	chmod 755 "$RAM/ld" "$RAM/busybox" "$RAM/galla-apply-rootfs"
+	# smoke test: the RAM copy must run and hash correctly, or we do not touch the partition
+	R="$RAM/ld --library-path $RAM/lib $RAM/busybox"
+	[ "$($R sh -c 'echo ok' 2>/dev/null)" = ok ] || return 1
+	[ "$(echo abc | $R sha256sum 2>/dev/null | $R cut -d' ' -f1)" = "$(echo abc | sha256sum | cut -d' ' -f1)" ] || return 1
+	echo abc | $R head -c 2 | $R wc -c >/dev/null 2>&1 || return 1
+	$R dd if=/dev/null of=/dev/null bs=1M count=1 2>/dev/null || return 1
+	$R sync && $R sleep 0 && $R rm -f "$RAM/.probe"
+}
+
 run() {
 	mountpoint -q "$ROMS" || exit 0
 	mountpoint -q "$BOOT" && BOOT_PRE=1
 	mkdir -p "$UPD"
+	rm -f "$UPD/rootfs.squashfs.pending"
 	[ -f "$TAR" ] || { rm -rf "$STAGE"; exit 0; }
 
 	# keep the hardware watchdogs fed: rcS runs before init's respawn of galla-watchdog
@@ -112,13 +140,17 @@ run() {
 	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
 	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
 	rm -f "$UPD/.list"
-	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs|keisho\.sqfs|runtime\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|rootfs\.squashfs|cores\.tar|dolphin\.sqfs|keisho\.sqfs|runtime\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
 	for f in Image "$DTB" SHA256SUMS; do
 		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
 	done
 	rm -f "$UPD/.names"
 	bar 8
 
+	# the staging copy is as big as the tar itself, so check before extracting (the tar already occupies its own space)
+	stage_need=$(( $(wc -c < "$TAR") / 1024 + 4096 ))
+	stage_have="$(df -k "$ROMS" | awk 'NR==2 {print $4}')"
+	[ -n "$stage_have" ] && [ "$stage_have" -ge "$stage_need" ] || fail "not enough room on ROMS to unpack the update (${stage_have:-?} KB free, need $stage_need KB)"
 	rm -rf "$STAGE"; mkdir -p "$STAGE"
 	tar -xf "$TAR" -C "$STAGE" || fail "could not extract tar (SD card full?)"
 	bar 30
@@ -164,6 +196,19 @@ run() {
 		grep -q ' keisho\.sqfs$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover keisho.sqfs"
 		[ "$(dd if="$STAGE/keisho.sqfs" bs=4 count=1 2>/dev/null)" = "hsqs" ] || fail "keisho.sqfs is not a squashfs image"
 		keisho_b="$(wc -c < "$STAGE/keisho.sqfs")"
+	fi
+	# optional rootfs.squashfs: the OS. Must be a squashfs, covered by SHA256SUMS, and fit the GALLASYS partition.
+	rootfs_dev=""
+	if [ -f "$STAGE/rootfs.squashfs" ]; then
+		grep -q ' rootfs\.squashfs$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover rootfs.squashfs"
+		[ "$(dd if="$STAGE/rootfs.squashfs" bs=4 count=1 2>/dev/null)" = "hsqs" ] || fail "rootfs.squashfs is not a squashfs image"
+		pn="$(find_part GALLASYS)" || fail "system partition (GALLASYS) not found"
+		rootfs_dev="/dev/$pn"
+		[ -b "$rootfs_dev" ] || fail "$rootfs_dev is not a block device"
+		part_b=$(( $(cat "/sys/class/block/$pn/size" 2>/dev/null || echo 0) * 512 ))
+		[ "$(wc -c < "$STAGE/rootfs.squashfs")" -le "$part_b" ] || fail "new system image is larger than the GALLASYS partition ($part_b bytes); this update needs a full reflash"
+		# RAM copy of busybox + its loader and libraries: the only way to still run commands after the root partition changes
+		prepare_ram || fail "could not prepare the in-RAM writer"
 	fi
 	bar 40
 
@@ -261,6 +306,24 @@ run() {
 
 	new="$(cat "$STAGE/VERSION" 2>/dev/null)"
 	rm -f "$TAR"
+
+	# Last and only non-atomic step: replace the OS partition. Everything above is already in place; from here on we
+	# run from RAM only. The watchdog feeder keeps running until the writer reboots the device.
+	if [ -n "$rootfs_dev" ]; then
+		log "writing system image to $rootfs_dev; do not power off"
+		bar 96
+		sum="$(sed -n 's/^\([0-9a-f]\{64\}\)  rootfs\.squashfs$/\1/p' "$STAGE/SHA256SUMS")"
+		[ -n "$sum" ] || fail "no checksum for rootfs.squashfs"
+		KEEP_WD=1
+		mv -f "$STAGE/rootfs.squashfs" "$UPD/rootfs.squashfs.pending" || { KEEP_WD=0; fail "could not stage rootfs for writing"; }
+		rm -rf "$STAGE"
+		cleanup
+		sync
+		log "OK: installed ${new:-unknown version}; writing system image, then rebooting"
+		exec "$RAM/ld" --library-path "$RAM/lib" "$RAM/busybox" sh "$RAM/galla-apply-rootfs" \
+			"$UPD/rootfs.squashfs.pending" "$rootfs_dev" "$sum" "$LOG" "$RAM"
+	fi
+
 	log "OK: installed ${new:-unknown version}, rebooting"
 	bar 100
 	cleanup
@@ -272,7 +335,6 @@ run() {
 }
 
 case "$1" in
-  # disabled: update.tar cannot replace the GALLASYS root partition; update by reflashing
-  start) : ;;
+  start) run ;;
 esac
 exit 0

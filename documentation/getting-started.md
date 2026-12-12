@@ -7,7 +7,7 @@ and updating an existing installation.
 
 Push to `main`, open a PR, or run **Actions > Build GallaOS** (enter a GallaOS version such as `0.4`; the kernel repo/ref are optional inputs). Push a tag like `v0.1` to publish a release. The workflow fails with `Buildroot did not accept: <option>` if `galla_defconfig` contains an option the Buildroot version doesn't know.
 
-Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.cpio.gz`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`. Builds are stamped `<version>-<date>-<commit>` into `/etc/galla-release`.
+Artifacts: `Image`, `ums512-rg-rotate.dtb`, `rootfs.squashfs`, `galla-sdcard.img.gz`, `update.tar`, `SHA256SUMS`. Builds are stamped `<version>-<date>-<commit>` into `/etc/galla-release`.
 
 Native Linux / WSL build (Ubuntu or Debian recommended):
 
@@ -34,7 +34,7 @@ KERNEL_REPO=https://example.com/linux.git KERNEL_REF=my-branch ./build.sh
 ```
 
 The finished files are written to `artifacts/` (`galla-sdcard.img.gz`,
-`update.tar`, kernel, DTB, initramfs and `SHA256SUMS`). The build requires
+`update.tar`, kernel, DTB, `rootfs.squashfs` and `SHA256SUMS`). The build requires
 several GB of free disk space; allow substantially more for Buildroot downloads,
 intermediate objects and the compiler cache. WSL2 is supported; build inside
 the Linux filesystem (for example `~/src/GallaOS`), not under `/mnt/c`, for
@@ -53,11 +53,11 @@ The stock SPL never boots from the SD card, so you need a custom SPL on the eMMC
 
 ## Updating
 
-Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally). It replaces the kernel + OS (`Image`) and DTB on the `GALLA` partition. Two ways to apply it:
+Every CI build publishes `update.tar` (`scripts/make-update.sh` makes it locally). It replaces the kernel (`Image`) and DTB on the `GALLA` partition and the OS image (`rootfs.squashfs`) on the `GALLASYS` partition. Two ways to apply it:
 
 - **Over Wi-Fi:** connect in **Configuration > Connectivity**, then pick **Configuration > Check for updates**. The launcher asks GitHub for the newest release (prereleases are included and marked) and offers it if it is newer than the running build. Accepting downloads `update.tar` to `ROMS:/update/`, checks that it holds the expected files, and reboots into the update. This is done by `/usr/bin/galla-update` (`check` / `install`).
 - **From a PC:** copy `update.tar` to `ROMS:/update/update.tar` and reboot.
 
 Either way, a progress bar shows under the logo on the next boot, then the device reboots itself.
 
-The tar holds `Image`, `ums512-rg-rotate.dtb`, `VERSION` and `SHA256SUMS`. `S35galla-update` rejects anything else, verifies checksums, needs enough free space and a battery of 25%+ (or charging), and swaps files in atomically. A rejected tar becomes `update.tar.failed`; the reason is in `ROMS:/update/update.log`. U-Boot, the SPL and ROMS are never touched. The running build is shown under Information > Device Details.
+The tar holds `Image`, `ums512-rg-rotate.dtb`, `rootfs.squashfs`, `VERSION` and `SHA256SUMS`. `S35galla-update` rejects anything else, verifies checksums, needs enough free space and a battery of 25%+ (or charging), and swaps the boot files in atomically. A rejected tar becomes `update.tar.failed`; the reason is in `ROMS:/update/update.log`. The OS image is written last, from RAM (`galla-apply-rootfs`), and read back and checksummed; this is the one step that is not atomic, so do not power off while the progress bar is showing. If a new OS image is ever bigger than the `GALLASYS` partition the update is rejected and that release needs a reflash. U-Boot, the SPL and ROMS are never touched. The running build is shown under Information > Device Details.

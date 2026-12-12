@@ -15,7 +15,7 @@ off the kernel initramfs.
    ROMS:/galla/{saves,states,covers,apps}
    ```
    Later boots just mount it.
-4. `S35galla-update` applies `ROMS:/update/update.tar` if present, then reboots.
+4. `S35galla-update` applies `ROMS:/update/update.tar` if present (boot files, then the `GALLASYS` OS image via `galla-apply-rootfs`), then reboots.
 5. `galla-session` runs the launcher `galla-ui`. Picking a game starts RetroArch with that game's core; **Menu + Select** returns to the launcher.
 
 

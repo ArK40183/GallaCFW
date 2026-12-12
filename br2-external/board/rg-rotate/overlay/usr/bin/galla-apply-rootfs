@@ -1,0 +1,46 @@
+#!/bin/sh
+# Writes a new rootfs.squashfs over the GALLASYS partition. Run ONLY by S35galla-update, and only from a RAM copy:
+# the running system lives on that partition, so once the first byte is written nothing on it can be executed
+# any more (the busybox, its libraries and this script are all copied to tmpfs first).
+#
+#   galla-apply-rootfs <rootfs.squashfs> <partition device> <sha256 of the file> <log file> <RAM dir>
+#
+# Every command goes through bb() = the RAM copy of busybox started via the RAM copy of the dynamic loader.
+# Writes the image, reads it back and compares checksums (up to 3 tries), then reboots.
+# BB_PREFIX / NOREBOOT exist for the test in tests/rootfs-apply-test.sh.
+
+SRC="$1"; DEV="$2"; SUM="$3"; LOG="$4"; RAMDIR="$5"
+: "${BB_PREFIX:=$RAMDIR/ld --library-path $RAMDIR/lib $RAMDIR/busybox}"
+
+bb() { $BB_PREFIX "$@"; }
+say() { echo "$(bb date '+%F %T' 2>/dev/null) apply-rootfs: $*" >> "$LOG" 2>/dev/null; }
+
+size="$(bb wc -c < "$SRC")"
+blocks=$(( (size + 1048575) / 1048576 ))
+
+attempt=1
+while [ "$attempt" -le 3 ]; do
+	say "writing $size bytes to $DEV (try $attempt)"
+	bb dd if="$SRC" of="$DEV" bs=1M 2>>"$LOG"
+	bb sync
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+	got="$(bb dd if="$DEV" bs=1M count="$blocks" 2>/dev/null | bb head -c "$size" | bb sha256sum | bb cut -d' ' -f1)"
+	if [ "$got" = "$SUM" ]; then
+		say "verified OK"
+		bb rm -f "$SRC"
+		[ -n "$NOREBOOT" ] && exit 0
+		bb sync
+		bb sleep 1
+		bb reboot -f
+		bb sleep 30
+		exit 0
+	fi
+	say "verification FAILED (read back $got)"
+	attempt=$((attempt + 1))
+done
+say "giving up: GALLASYS may be damaged; reflash the card"
+[ -n "$NOREBOOT" ] && exit 1
+bb sync
+bb reboot -f
+bb sleep 30
+exit 1
