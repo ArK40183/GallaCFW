@@ -18,7 +18,7 @@ Pixel-art SDL2 frontend maintained in the separate [GallaOS Frontend repository]
 | Games | The folders in the root of `ROMS:/roms/`, then any games sitting there. Open a folder to browse into it; B goes up one level |
 | Collection | favourites |
 | History | recently played |
-| Applications | **Core Installer**, **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts |
+| Applications | **Core Installer**, **RetroArch** (its own menu, no game loaded; Quit RetroArch returns here), then `ROMS:/galla/apps/*.sh` scripts, including **Galla Xplorer** (see [Apps](#apps)) |
 | Information | Activity Tracker, Screenshots, Storage Space, Input Tester, Device Details, BIOS Files, Credits, Reload Frontend, Third Party |
 | Configuration | General Settings, Customisation, Connectivity, Bluetooth, Emulators, Power, Storage, Backup, and Check for updates |
 | Reboot / Shutdown | confirmation dialog |
@@ -38,3 +38,9 @@ Controls: D-pad moves, **A** selects/opens, **B** goes back (up one folder when 
 Optional cover art: put it in `ROMS:/artwork/` using the same path as the ROM, with `.png` (or `.jpg`/`.jpeg`) added after the full ROM file name, extension included. The Customisation > Artwork setting switches between Pixelated (scaled to the launcher's logical canvas) and Full resolution presentation. For example `ROMS:/roms/gb/gigidy/mario.gb` gets `ROMS:/artwork/gb/gigidy/mario.gb.png`. Because the ROM's own extension is kept, `mario.gb`, `mario.nes` and `mario.sfc` in the same folder can each have their own art. It is shown beside the selected game. The older flat `ROMS:/galla/covers/<rom file name without extension>.png` still works as a fallback; games without art get a generated card. Favourites, history, play counts, settings and overrides live in `ROMS:/galla/`.
 
 Font and icon art are maintained in the separate frontend repository. Edit `tools/gen-pixel-assets.py` there and run it to regenerate `src/galla-pixel.h`.
+
+## Apps
+
+Extra apps live in the separate [GallaOS-Apps repository](https://github.com/NarcejaLmao/GallaOS-Apps), each in its own folder. Buildroot clones the `main` branch and builds them into the image (`BR2_PACKAGE_GALLA_XPLORER=y` in `galla_defconfig`). Each app installs its binary under `/usr/bin` and a launcher script under `/usr/share/galla/apps/`; at boot `S30galla-roms` copies any launcher that is not on the card yet into `ROMS:/galla/apps/`, so it shows up under **Applications**. An existing launcher on the card is never overwritten, so your edits survive; delete it to get the shipped one back.
+
+**Galla Xplorer** is a file explorer for the GALLA and ROMS partitions: browse, view text files, copy, cut, paste, delete, rename, make folders, mark several files, and open or extract `.zip` files. Buttons: D-pad moves, **A** opens, **B** goes up a folder, **Y** marks, **X** opens the action menu, **Start** selects all. GALLA is mounted read-only; the first change there asks for confirmation, unlocks it, and locks it again when you leave the drive list. Settings are kept in `ROMS:/galla/xplorer.cfg`.
