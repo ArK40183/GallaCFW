@@ -161,7 +161,8 @@ UBOOT_IMG="${UBOOT_IMG:-}"
 UBOOT_IMG="$UBOOT_IMG" ALLOW_NO_UBOOT="${ALLOW_NO_UBOOT:-0}" \
   bash "$ROOT/scripts/make-sdcard.sh" "$OUTPUT_DIR/images" "$ARTIFACT_DIR/galla-sdcard.img"
 gzip -f -9 "$ARTIFACT_DIR/galla-sdcard.img"
-(cd "$ARTIFACT_DIR" && sha256sum Image ums512-rg-rotate.dtb rootfs.squashfs galla-sdcard.img.gz > SHA256SUMS)
+bash "$ROOT/scripts/make-update.sh" "$OUTPUT_DIR/images" "$ARTIFACT_DIR/update.tar" "${GALLA_VERSION:?GALLA_VERSION is not set}"
+(cd "$ARTIFACT_DIR" && sha256sum Image ums512-rg-rotate.dtb rootfs.squashfs update.tar galla-sdcard.img.gz > SHA256SUMS)
 
 say "Build complete"
 printf 'Artifacts: %s\n' "$ARTIFACT_DIR"
