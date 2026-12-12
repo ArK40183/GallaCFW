@@ -99,6 +99,8 @@ jobs:
 
       - name: Install host dependencies
         run: |
+          # the runner image adds Microsoft repositories we do not use; when one returns 403, apt-get update fails
+          sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
