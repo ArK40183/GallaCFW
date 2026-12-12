@@ -31,6 +31,7 @@ Controls: D-pad moves, **A** selects/opens, **B** goes back (up one folder when 
 - **Customisation:** Color scheme (Crimson, Orange, Gold, Green, Teal, Blue, Purple, Pink, Mono), Font size, List density, Artwork (Pixelated or Full resolution), Game sort, Shader, and Boot logo (Default or Custom).
 - **Connectivity:** Wi-Fi network controls; see [Wi-Fi](customization-and-connectivity.md#wi-fi).
 - **Bluetooth:** enable/disable Bluetooth, view paired devices, connect/disconnect, forget devices, and scan/pair new devices.
+- **Scraper:** SteamGridDB API key, which systems to scrape and a Start scraping button that downloads cover art into `ROMS:/artwork/`; see [Scraper](customization-and-connectivity.md#scraper-artwork).
 - **Emulators:** one row per system with the core it runs; see [Core settings](emulation.md#core-settings).
 - **Power, Storage, Backup:** these sections are present in the frontend navigation; their actual actions depend on the GallaOS system-side implementation.
 - **Check for updates:** see [Updating](getting-started.md#updating).
