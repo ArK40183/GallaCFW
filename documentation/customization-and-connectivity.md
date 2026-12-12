@@ -47,12 +47,16 @@ The frontend calls `/usr/bin/galla-bluetooth`; the system-side service and BlueZ
 
 ## Scraper (artwork)
 
-**Configuration > Scraper** downloads cover art from [SteamGridDB](https://www.steamgriddb.com) for your games:
+**Configuration > Scraper** downloads cover art for your games:
 
-- **SteamGridDB key:** press A and type your API key on the on-screen keyboard (create one under *Preferences > API* on steamgriddb.com). It is stored in `ROMS:/galla/scraper.cfg`.
-- **Systems:** A opens a list; A toggles **All systems** or any individual systems.
+- **Source:** Left/Right or A switches between **SteamGridDB** and **Libretro**.
+- **SteamGridDB key:** (SteamGridDB only) press A and type your API key on the on-screen keyboard (create one under *Preferences > API* on steamgriddb.com). Libretro needs no key or account.
+- **Systems:** A opens a list; A toggles **All systems** or individual systems.
 - **Start scraping:** needs Wi-Fi (see above). It runs in the background, the page shows progress, and the same row turns into **Stop scraping**. Games that already have art are skipped.
 
-Each game is looked up by its cleaned file name (or the name you gave it with Select > Rename) and the best match is saved to `ROMS:/artwork/<same path as the ROM>.png`, e.g. `ROMS:/roms/n64/Super Mario 64.z64` gets `ROMS:/artwork/n64/Super Mario 64.z64.png`. PNG is preferred (it keeps transparency), otherwise JPEG is saved as `.jpg`.
+Everything is stored in `ROMS:/galla/scraper.cfg`. Art is saved to `ROMS:/artwork/<same path as the ROM>.png`, e.g. `ROMS:/roms/n64/Super Mario 64.z64` gets `ROMS:/artwork/n64/Super Mario 64.z64.png`.
 
-The work is done by `/usr/bin/galla-scraper` (`run|status`; needs `curl` and `jq`, both in the image). SteamGridDB has no dedicated "3D box" category, so the script takes the best-scored grid. To steer it, add optional lines to `ROMS:/galla/scraper.cfg`: `styles=alternate,material`, `dimensions=600x900,512x512`, `overwrite=1`. The launcher keeps these lines when it saves.
+The work is done by `/usr/bin/galla-scraper` (`run|status`; needs `curl` and `jq`, both in the image).
+
+- **SteamGridDB:** each game is searched by its cleaned file name (or the name from Select > Rename) and the best-scored grid is saved, PNG preferred. SteamGridDB has no dedicated "3D box" category, so the result is whatever the community uploaded. Optional hand-added lines in `scraper.cfg`: `styles=alternate,material`, `dimensions=600x900,512x512`, `overwrite=1`.
+- **Libretro** (`thumbnails.libretro.com`): flat 2D box art, matched by exact No-Intro file name. The ROM's own name is tried first, then the cleaned name with a region tag (USA, Europe, World, Japan ...). Games whose names do not match are counted as not found. Systems without a libretro folder (arcade, PICO-8 ...) are skipped.
