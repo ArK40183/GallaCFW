@@ -23,7 +23,7 @@ endef
 GALLA_OVERLAY_DIR = $(BR2_EXTERNAL_GALLA_PATH)/board/rg-rotate/overlay
 
 define GALLA_FIX_OVERLAY_PERMS
-	chmod 0755 $(GALLA_OVERLAY_DIR)/etc/init.d/S[0-9][0-9]galla-* \
+	chmod 0755 $(GALLA_OVERLAY_DIR)/etc/init.d/S10udev $(GALLA_OVERLAY_DIR)/etc/init.d/S[0-9][0-9]galla-* \
 	           $(GALLA_OVERLAY_DIR)/usr/bin/galla-* \
 	           $(GALLA_OVERLAY_DIR)/usr/sbin/galla-preinit
 endef

@@ -82,3 +82,10 @@ CONFIG_MMC_BLOCK=y
 CONFIG_MMC_SDHCI_SPRD=y
 CONFIG_OVERLAY_FS=y
 CONFIG_DEVTMPFS_MOUNT=y
+# Firmware built into the kernel: drivers probe before the squashfs root is mounted and would otherwise stall or fail.
+# The path is relative to the kernel source (out/build/linux-*), so it expects the default out/ directory.
+CONFIG_EXTRA_FIRMWARE="agdsp.bin gnssmodem.bin wcnmodem.bin sprd/bt_configure_pskey.ini sprd/bt_configure_rf.ini sprd/wifi_board_config.ini"
+CONFIG_EXTRA_FIRMWARE_DIR="../../../br2-external/board/rg-rotate/overlay/lib/firmware"
+# never wait 60 s for a userspace firmware helper
+# CONFIG_FW_LOADER_USER_HELPER is not set
+# CONFIG_FW_LOADER_USER_HELPER_FALLBACK is not set

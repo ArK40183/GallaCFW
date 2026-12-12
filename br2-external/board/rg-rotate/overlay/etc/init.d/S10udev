@@ -1,0 +1,13 @@
+#!/bin/sh
+# Replaces eudev's script: it waits up to 30 s for device events to settle, this waits 3.
+case "$1" in
+  start)
+	/sbin/udevd -d || exit 1
+	udevadm trigger --type=subsystems --action=add
+	udevadm trigger --type=devices --action=add
+	udevadm settle --timeout=3
+	;;
+  stop) udevadm control --exit ;;
+  restart|reload) udevadm control --reload ;;
+esac
+exit 0

@@ -131,7 +131,7 @@ done < "$ROOT/br2-external/configs/galla_defconfig"
 
 say "Preparing executable overlay scripts and release metadata"
 OVERLAY="$ROOT/br2-external/board/rg-rotate/overlay"
-chmod 0755 "$OVERLAY"/etc/init.d/S[0-9][0-9]galla-* "$OVERLAY"/usr/bin/galla-*
+chmod 0755 "$OVERLAY"/etc/init.d/S10udev "$OVERLAY"/etc/init.d/S[0-9][0-9]galla-* "$OVERLAY"/usr/bin/galla-*
 printf '%s\n' "${GALLA_VERSION}-$(date -u +%Y%m%d)-$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)" \
   | tee "$OVERLAY/etc/galla-release"
 printf '%s\n' "$GALLA_VERSION" > "$OVERLAY/etc/galla-version"

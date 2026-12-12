@@ -1,0 +1,9 @@
+#!/bin/sh
+# Saves boot timings to ROMS:/galla/boot.log, to find what is slow.
+case "$1" in
+  start)
+	up="$(cut -d' ' -f1 /proc/uptime)"
+	( sleep 20; { echo "init scripts finished at ${up}s"; dmesg; } > /mnt/ROMS/galla/boot.log ) >/dev/null 2>&1 &
+	;;
+esac
+exit 0
