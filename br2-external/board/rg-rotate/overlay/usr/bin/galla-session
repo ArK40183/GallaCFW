@@ -100,7 +100,40 @@ dump_dmesg() {
 	[ -d /mnt/ROMS/galla ] || return 0
 	{ echo "== dmesg $1 ($(date '+%F %T' 2>/dev/null)), up $(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"; dmesg 2>&1 | tail -n 3000; } >"/mnt/ROMS/galla/dmesg-$1.log" 2>/dev/null
 }
-dump_dmesg boot
+dump_dmesg boot &
+
+# --- launch-speed helpers -----------------------------------------------------------------------------------------
+# now_cs: uptime in centiseconds into $_u (no fork), for the launch timing line in retroarch-last.log.
+now_cs() { read -r _u _ </proc/uptime; _u="${_u%.*}${_u#*.}"; }
+# prefetch <file>...: read files into the page cache in the background, at the lowest priority. The core, the RetroArch
+# binary and the ROM all come off the SD card, which is the slow part of a launch; reading them while the shell is
+# still busy building the config means RetroArch finds them in RAM.
+PFNICE=""; command -v nice >/dev/null 2>&1 && PFNICE="nice -n 19"
+prefetch() { ( exec $PFNICE cat "$@" >/dev/null 2>&1 ) & }
+# Read-ahead for the SD card: the 128 KB default makes loading a 20-50 MB core or ROM a long run of small requests.
+for ra_k in /sys/class/block/mmcblk[0-9]*/queue/read_ahead_kb; do [ -w "$ra_k" ] && echo 1024 >"$ra_k" 2>/dev/null; done
+# GPU path that worked on a previous boot of this same release (see the ladder below): the first launch after a boot then
+# skips the 4 s "give the GPU time to fault" wait. Delete ROMS:/galla/mesa.pick to make every boot test it again.
+PICKF=/mnt/ROMS/galla/mesa.pick
+RELEASE="$(cat /etc/galla-release 2>/dev/null)"
+if [ ! -s /run/galla/mesa.pick ] && [ -n "$RELEASE" ] && [ -s "$PICKF" ]; then
+	{ read -r prel; read -r ppick; } <"$PICKF"
+	[ "$prel" = "$RELEASE" ] && [ -n "$ppick" ] && echo "$ppick" >/run/galla/mesa.pick
+fi
+persist_pick() {   # <path name>: remember a GPU path that rendered, once per release
+	[ -n "$RELEASE" ] && [ -d /mnt/ROMS/galla ] || return 0
+	[ "$(sed -n 2p "$PICKF" 2>/dev/null)" = "$1" ] && [ "$(sed -n 1p "$PICKF" 2>/dev/null)" = "$RELEASE" ] && return 0
+	printf '%s\n%s\n' "$RELEASE" "$1" >"$PICKF" 2>/dev/null
+}
+# Mesa shader cache on the card (it was on /tmp, so every boot recompiled every shader: seconds on N64 / Dreamcast).
+# Wiped when the release changes; ROMS:/galla/no-shader-cache turns it off.
+mcache=/tmp/mesa-cache
+if [ -d /mnt/ROMS/galla ] && [ ! -f /mnt/ROMS/galla/no-shader-cache ] && [ -n "$RELEASE" ]; then
+	mcache=/mnt/ROMS/galla/cache/mesa
+	[ "$(cat "$mcache/.release" 2>/dev/null)" = "$RELEASE" ] || { rm -rf "$mcache" 2>/dev/null; mkdir -p "$mcache" 2>/dev/null && printf '%s\n' "$RELEASE" >"$mcache/.release"; }
+	[ -d "$mcache" ] && [ -w "$mcache" ] || mcache=/tmp/mesa-cache
+fi
+mkdir -p "$mcache" 2>/dev/null
 
 # Stop a RetroArch that is hung (e.g. waiting on a wedged GPU) without ever blocking the session on it.
 stop_ra() {
@@ -145,6 +178,7 @@ while :; do
 
 	if [ -s /run/galla/launch ]; then
 		{ read -r sys; read -r rom; read -r ocore; } < /run/galla/launch
+		now_cs; t_cfg=$_u
 		case "$sys" in app|retroarch) ;; *) tgame="$rom"; tstart=$(uptime_s) ;; esac
 		# the previous game's report reads /run/galla/*.log, which this launch is about to rewrite
 		[ -n "$repjob" ] && { wait "$repjob" 2>/dev/null; repjob=""; }
@@ -178,7 +212,13 @@ while :; do
 				continue
 			fi
 			set -- -L "$core" "$rom"
+			prefetch "$core"
+			# a ROM that fits in a few seconds of SD reads is pulled in too; big discs are left to the core
+			rsz="$(wc -c <"$rom" 2>/dev/null)"
+			case "$rsz" in ''|*[!0-9]*) ;; *) [ "$rsz" -le 33554432 ] && prefetch "$rom" ;; esac
 		fi
+		prefetch "$(command -v retroarch)"
+		perf_on     # before the config work below, so that runs at full clock too
 		# Optional per-device overrides, editable from a PC (see README, "Performance").
 		extra=""
 		[ -f /mnt/ROMS/galla/retroarch-user.cfg ] && extra="--appendconfig /mnt/ROMS/galla/retroarch-user.cfg"
@@ -198,7 +238,20 @@ while :; do
 		stick=0
 		case "${core##*/}" in mupen64plus_next_libretro.so|parallel_n64_libretro.so|flycast_libretro.so) stick=1 ;; esac
 		pin_big=0
-		if GALLA_STICK_FROM_DPAD=$stick /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
+		# galla-input-cfg reads sysfs, runs awk and may reload udev rules; its answer only changes when the pad, the first-boot
+		# mapping or the stick mode does, so a launch with the same inputs reuses the last one.
+		isum="$(cat /mnt/ROMS/galla/inputmap /sys/class/input/input*/name /sys/class/input/input*/capabilities/key 2>/dev/null | cksum 2>/dev/null)"
+		ihash=""; [ -n "$isum" ] && ihash="$stick $isum"
+		icfg_ok=0
+		if [ -n "$ihash" ] && [ "$(cat /run/galla/input.key 2>/dev/null)" = "$ihash" ] && [ -s /run/galla/input.cfg ]; then
+			icfg_ok=1
+		elif GALLA_STICK_FROM_DPAD=$stick /usr/bin/galla-input-cfg >/run/galla/input.cfg 2>/run/galla/input.log; then
+			icfg_ok=1
+			[ -n "$ihash" ] && echo "$ihash" >/run/galla/input.key
+		else
+			rm -f /run/galla/input.key
+		fi
+		if [ "$icfg_ok" = 1 ]; then
 			awk 'NR == FNR { if ($0 !~ /^#/ && (i = index($0, " ="))) gen[substr($0, 1, i - 1)] = 1; next }
 				{ i = index($0, " ="); if (i && (substr($0, 1, i - 1) in gen)) next; print }' \
 				/run/galla/input.cfg /mnt/ROMS/galla/config/retroarch.cfg >"$cfg" && cat /run/galla/input.cfg >>"$cfg"
@@ -234,7 +287,14 @@ input_overlay_hide_when_gamepad_connected = "false"
 input_overlay_auto_scale = "false"
 GMEOF
 		fi
-		adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
+		# galla-audio-prep starts a dozen amixer processes; the card and its switches do not change between games, so it runs
+		# once per boot (a "default" answer, i.e. no card yet, is not remembered).
+		if [ -s /run/galla/audio.dev ]; then
+			adev="$(cat /run/galla/audio.dev)"
+		else
+			adev="$(/usr/bin/galla-audio-prep 2>/run/galla/audio.log)"
+			[ -n "$adev" ] && [ "$adev" != default ] && echo "$adev" >/run/galla/audio.dev
+		fi
 		[ -n "$adev" ] && echo "audio_device = \"$adev\"" >>"$cfg"
 		# Game volume from Settings > General (percent, 100 = unchanged): 0 mutes, anything else is a gain in dB.
 		vol=""; [ -f /mnt/ROMS/galla/volume ] && read -r vol < /mnt/ROMS/galla/volume
@@ -487,7 +547,6 @@ SHEOF
 			fi
 		fi
 		echo "cpu pinning: ${PIN:-none}" >/run/galla/pin.txt
-		perf_on
 		# Sample clocks mid-game (after load, before the user quits) so the log shows what the CPU/GPU really ran at.
 		( sleep 8; { for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq /sys/class/devfreq/*/cur_freq; do
 			[ -r "$f" ] && echo "$f $(cat "$f")"; done; for f in /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; do
@@ -496,30 +555,33 @@ SHEOF
 		} >/run/galla/perf.txt 2>&1 ) &
 		# Live debug: snapshot state to the card every 4 s for ~90 s, so a hung game (grey screen, forced power-off)
 		# still leaves ROMS:/galla/live-debug.log behind. Ends by itself, and is killed when the game exits normally.
-		: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
-		# Only the first ~20 s by default (that is where a hung GPU path shows up) so the card is not being written and
-		# sync'ed while the game plays; touch ROMS:/galla/debug to keep it going for ~60 s.
-		dbgn=5; [ -f /mnt/ROMS/galla/debug ] && dbgn=15
-		( n=0; while [ $n -lt $dbgn ]; do
-			sleep 4; n=$((n + 1))
-			{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
-			  echo "-- retroarch.log (last 12)"; tail -n 12 /run/galla/retroarch.log 2>/dev/null
-			  # Is RetroArch running or blocked? State, kernel wait point per thread, CPU ticks, which DRM node it holds.
-			  for pid in $(pidof retroarch 2>/dev/null); do
-				echo "-- retroarch pid $pid: $(grep -E '^State' /proc/$pid/status 2>/dev/null) cpu_ticks(utime stime)=$(cut -d' ' -f14,15 /proc/$pid/stat 2>/dev/null)"
-				echo "   thread wchan: $(for t in /proc/$pid/task/*/wchan; do printf '%s ' "$(cat $t 2>/dev/null)"; done)"
-				ls -l /proc/$pid/fd 2>/dev/null | grep -E 'dri|input' | sed 's/.* \/dev/   fd \/dev/'
-			  done
-			  [ -n "$(pidof retroarch 2>/dev/null)" ] || echo "-- retroarch is NOT running"
-			  echo "-- drm connectors"; for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && echo "$(basename $c) status=$(cat $c/status) enabled=$(cat $c/enabled 2>/dev/null) dpms=$(cat $c/dpms 2>/dev/null)"; done
-			  echo "-- display irqs (should rise while frames are shown)"; grep -i -E 'dpu|dsi|sprd.*drm|display' /proc/interrupts 2>/dev/null
-			  echo "-- dmesg (non-WCN, last 20)"; dmesg 2>/dev/null | grep -v -E 'WCN|mdbg' | tail -n 20; echo; } >>/mnt/ROMS/galla/live-debug.log 2>/dev/null
-			sync
-		done ) &
-		livedbg=$!
+		# Live debug is opt-in (touch ROMS:/galla/debug): it wrote to the card and sync'ed every 4 s while the core and ROM were
+		# still loading from that same card, which slowed every launch. Off, a hung game leaves no live-debug.log, but
+		# dmesg-last.log and retroarch-last.log are still written after the game.
+		livedbg=""
+		if [ -f /mnt/ROMS/galla/debug ]; then
+			: >/mnt/ROMS/galla/live-debug.log 2>/dev/null
+			dbgn=15
+			( n=0; while [ $n -lt $dbgn ]; do
+				sleep 4; n=$((n + 1))
+				{ echo "== t=$((n * 4))s"; cat /run/galla/ladder.log /run/galla/mesa.pick 2>/dev/null
+				  echo "-- retroarch.log (last 12)"; tail -n 12 /run/galla/retroarch.log 2>/dev/null
+				  # Is RetroArch running or blocked? State, kernel wait point per thread, CPU ticks, which DRM node it holds.
+				  for pid in $(pidof retroarch 2>/dev/null); do
+					echo "-- retroarch pid $pid: $(grep -E '^State' /proc/$pid/status 2>/dev/null) cpu_ticks(utime stime)=$(cut -d' ' -f14,15 /proc/$pid/stat 2>/dev/null)"
+					echo "   thread wchan: $(for t in /proc/$pid/task/*/wchan; do printf '%s ' "$(cat $t 2>/dev/null)"; done)"
+					ls -l /proc/$pid/fd 2>/dev/null | grep -E 'dri|input' | sed 's/.* \/dev/   fd \/dev/'
+				  done
+				  [ -n "$(pidof retroarch 2>/dev/null)" ] || echo "-- retroarch is NOT running"
+				  echo "-- drm connectors"; for c in /sys/class/drm/card*-*; do [ -e "$c/status" ] && echo "$(basename $c) status=$(cat $c/status) enabled=$(cat $c/enabled 2>/dev/null) dpms=$(cat $c/dpms 2>/dev/null)"; done
+				  echo "-- display irqs (should rise while frames are shown)"; grep -i -E 'dpu|dsi|sprd.*drm|display' /proc/interrupts 2>/dev/null
+				  echo "-- dmesg (non-WCN, last 20)"; dmesg 2>/dev/null | grep -v -E 'WCN|mdbg' | tail -n 20; echo; } >>/mnt/ROMS/galla/live-debug.log 2>/dev/null
+				sync
+			done ) &
+			livedbg=$!
+		fi
 		# Same environment and priority RG OS gives RetroArch: no SDL video (it renders through KMS/GL itself),
 		# a shader cache, and a better scheduling priority than the launcher.
-		mkdir -p /tmp/mesa-cache
 		# GPU auto-pick. The display (sprd) and the GPU (panfrost) are separate DRM devices, and Mesa does not know
 		# the display driver, so it can quietly choose software GL (softpipe: ~2 fps even for a Game Boy). If a render
 		# node exists, watch the renderer RetroArch reports; if it is software, restart once with
@@ -559,15 +621,17 @@ SHEOF
 				*) ov="MESA_LOADER_DRIVER_OVERRIDE=$t" ;;
 			esac
 			dbase="$(dmesg 2>/dev/null | wc -l)"
-			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR=/tmp/mesa-cache MESA_SHADER_CACHE_MAX_SIZE=64M XDG_RUNTIME_DIR=/run/galla \
+			env $ov SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy MESA_SHADER_CACHE_DIR="$mcache" MESA_SHADER_CACHE_MAX_SIZE=64M XDG_RUNTIME_DIR=/run/galla \
 				$PIN $NICE retroarch -v --config "$cfg" $extra "$@" >/run/galla/retroarch.log 2>&1 <>/run/galla/ra.cmd &
 			ra=$!
+			now_cs; t_run=$_u
+			t_vid=""
 			verdict=hung; i=0; limit=60                                  # ~15 s for video to come up ...
 			[ "$t" = "$last" ] && limit=160                              # ... but ~40 s for the last choice (software GL starts slowly)
 			while kill -0 "$ra" 2>/dev/null && [ $i -lt $limit ]; do
 				sleep 0.25; i=$((i + 1))
 				if grep -q -E "\[GL[A-Za-z0-9_]*\].*Renderer:" /run/galla/retroarch.log 2>/dev/null; then
-					verdict=ok
+					verdict=ok; now_cs; t_vid=$_u
 					grep -E "\[GL[A-Za-z0-9_]*\].*Renderer:" /run/galla/retroarch.log | grep -q -i -E "softpipe|llvmpipe|swrast|software" && verdict=software
 					break
 				fi
@@ -598,6 +662,8 @@ SHEOF
 				elif ! kill -0 "$ra" 2>/dev/null; then verdict=exited; fi
 			fi
 			echo "try=$t verdict=$verdict ($i x 0.25s)" >>/run/galla/ladder.log
+			[ "$verdict" = ok ] || [ "$verdict" = software ] && [ -n "$t_vid" ] &&
+				echo "launch timing: config $(( (t_run - t_cfg) * 10 )) ms, RetroArch start to video $(( (t_vid - t_run) * 10 )) ms" >>/run/galla/ladder.log
 			if [ "$verdict" != ok ] && [ "$verdict" != software ] || { [ "$verdict" = software ] && [ "$t" != software ] && [ "$t" != user ]; }; then
 				# this choice failed (never started video, hung, GPU fault) or only gave software GL: try the next one
 				if [ "$t" != "$last" ]; then
@@ -614,7 +680,7 @@ SHEOF
 				fi
 			fi
 			# a choice that rendered: remember it for next time, and only now push the GPU clocks up
-			if [ "$verdict" = ok ]; then echo "$t" >/run/galla/mesa.pick; [ "$t" != user ] && gpu_perf_on
+			if [ "$verdict" = ok ]; then echo "$t" >/run/galla/mesa.pick; [ "$t" != user ] && [ "$t" != software ] && persist_pick "$t"; [ "$t" != user ] && gpu_perf_on
 			elif [ "$verdict" = software ]; then echo software >/run/galla/mesa.pick; fi
 			wait "$ra" 2>/dev/null
 			break
