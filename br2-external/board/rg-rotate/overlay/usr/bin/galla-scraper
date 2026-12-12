@@ -251,24 +251,65 @@ lb_match() {
 
 has_art() { for e in png jpg jpeg; do [ -s "$ARTDIR$1.$e" ] && return 0; done; return 1; }
 
-# ---- 1. which systems, and which ROM files belong to them
+# ---- 1. which ROM files, and which system each one belongs to. This mirrors the launcher (galla-ui scan_dir / resolve_sys):
+# every file below roms/ counts, however deep; its system is the override set with Select (on the file or a parent folder),
+# else the innermost folder named after a system dir or tag (any case), else its extension (.zip proves nothing).
+# $LIST lines: system dir <TAB> ROM path ("-" when the launcher could not place it: only SteamGridDB scrapes those).
+TAB=$(printf '\t')
 SELECTED=$(cfg systems)
 : > "$LIST"
-while IFS='|' read -r dir name tag core exts; do
-	case "$dir" in ''|'#'*) continue ;; esac
-	if [ -n "$SELECTED" ]; then
-		case " $SELECTED " in *" $dir "*) ;; *) continue ;; esac
-	fi
-	[ -d "$ROMDIR/$dir" ] || continue
-	[ "$SOURCE" = libretro ] && [ -z "$(lr_system "$dir")" ] && continue
-	[ "$SOURCE" = launchbox ] && [ -z "$(lb_system "$dir")" ] && continue
-	find "$ROMDIR/$dir" -type f 2>/dev/null | while IFS= read -r f; do
-		ext=".$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"
-		case " $exts " in *" $ext "*) ;; *) continue ;; esac
-		case "$ext" in .bin) [ -e "${f%.*}.cue" ] && continue ;; esac   # a track of a CD image, not a game
-		printf '%s\n' "$f"
-	done >> "$LIST"
-done < "$CORES"
+find "$ROMDIR" -type f 2>/dev/null | awk -F'|' -v root="$ROMDIR" -v ovrf="$OVR" -v sel="$SELECTED" -v src="$SOURCE" -v cores="$CORES" '
+	BEGIN {
+		while ((getline ln < cores) > 0) {          # cores.conf: dir|name|tag|core|exts
+			if (ln ~ /^[ \t]*(#|$)/) continue
+			sub(/\r$/, "", ln); n = split(ln, f, "|")
+			if (n < 5) continue
+			ns++; dir[ns] = f[1]; tag[ns] = tolower(f[3]); ex[ns] = " " tolower(f[5]) " "; gsub(/[ \t]+/, " ", ex[ns])
+			low[tolower(f[1])] = ns
+			if (tolower(f[3]) != "") low[tolower(f[3])] = ns
+		}
+		close(cores)
+		while ((getline ln < ovrf) > 0) {              # overrides: path <TAB> name <TAB> system <TAB> core
+			sub(/\r$/, "", ln); n = split(ln, f, "\t")
+			if (n >= 4 && f[3] != "") osys[f[1]] = f[3]
+		}
+		if (sel != "") { n = split(sel, f, " "); for (i = 1; i <= n; i++) want[f[i]] = 1 }
+	}
+	{ files[++nf] = $0; p = $0; sub(/\/[^\/]*$/, "", p); if (tolower($0) ~ /\.(cue|gdi)$/) cue[p] = 1 }
+	END {
+		for (i = 1; i <= nf; i++) {
+			path = files[i]; rel = substr(path, length(root) + 2); base = rel; sub(/^.*\//, "", base)
+			nc = split(rel, comp, "/"); hidden = 0
+			for (c = 1; c <= nc; c++) if (substr(comp[c], 1, 1) == ".") hidden = 1
+			if (hidden || nc > 13) continue
+			ext = ""; if (match(base, /\.[^.]*$/) && RSTART > 1) ext = tolower(substr(base, RSTART))
+			d = path; sd = ""
+			# override on the file or the nearest parent folder below roms/
+			q = path
+			while (length(q) > length(root)) { if (q in osys) { sd = osys[q]; break } sub(/\/[^\/]*$/, "", q) }
+			forced = (sd != "")
+			if (!forced) {
+				anyx = 0
+				for (y = 1; y <= ns; y++) if (index(ex[y], " " ext " ")) { anyx = 1; break }
+				if (!anyx) continue
+				p = path; sub(/\/[^\/]*$/, "", p)
+				if (ext == ".bin" && (p in cue)) continue          # a track of a CD image, not a game
+				for (c = 1; c < nc; c++) { k = tolower(comp[c]); if (k in low) sd = dir[low[k]] }
+				if (sd == "" && ext != ".zip") for (y = 1; y <= ns; y++) if (index(ex[y], " " ext " ")) { sd = dir[y]; break }
+			}
+			if (sel != "" && !(sd in want)) continue
+			if (sd == "") { if (sel != "" || src != "sgdb") continue; sd = "-" }
+			print sd "\t" path
+		}
+	}' >> "$LIST"
+if [ "$SOURCE" = libretro ] || [ "$SOURCE" = launchbox ]; then          # systems the source has no artwork for are left out
+	: > "$LIST.new"
+	while IFS="$TAB" read -r d f; do
+		if [ "$SOURCE" = libretro ]; then [ -n "$(lr_system "$d")" ] || continue; else [ -n "$(lb_system "$d")" ] || continue; fi
+		printf '%s\t%s\n' "$d" "$f"
+	done < "$LIST" >> "$LIST.new"
+	mv -f "$LIST.new" "$LIST"
+fi
 sort -u "$LIST" -o "$LIST"
 TOTAL=$(wc -l < "$LIST" | tr -d ' ')
 
@@ -298,8 +339,9 @@ elif [ "$SOURCE" = launchbox ]; then
 	fi
 	status running 0 "$TOTAL" 0 0 "Matching games"
 	: > "$TMP.want"
-	while IFS= read -r f; do
-		rel=${f#$ROMDIR}; base=${f##*/}; d=${rel#/}; d=${d%%/*}
+	while IFS="$TAB" read -r d f; do
+		rel=${f#$ROMDIR}; base=${f##*/}
+		[ -n "$(lb_system "$d")" ] || continue
 		[ "$OVERWRITE" != 1 ] && has_art "$rel" && continue
 		name=$(ovr_name "$f"); [ -n "$name" ] || name=$(clean_name "$base")
 		case "$base" in *"(Europe"*|*"(E)"*) reg=eu ;; *"(Japan)"*|*"(J)"*) reg=jp ;; *) reg=us ;; esac
@@ -317,7 +359,7 @@ else
 fi
 
 # ---- 3. one game at a time
-while IFS= read -r f; do
+while IFS="$TAB" read -r d f; do
 	DONE=$((DONE + 1))
 	rel=${f#$ROMDIR}
 	base=${f##*/}
@@ -327,7 +369,8 @@ while IFS= read -r f; do
 	status running "$DONE" "$TOTAL" "$SAVED" "$MISSING" "$name"
 
 	if [ "$SOURCE" = libretro ]; then
-		d=${rel#/}; d=${d%%/*}; sysname=$(lr_system "$d")
+		sysname=$(lr_system "$d")
+		[ -n "$sysname" ] || { MISSING=$((MISSING + 1)); continue; }       # no libretro thumbnail folder for this system
 		stem=${base%.*}; raw=$(raw_name "$base"); found=0
 		for cand in "$stem" "$raw (USA)" "$raw (Europe)" "$raw (World)" "$raw (Japan)" "$raw (USA, Europe)" "$raw (Japan, USA)" "$raw (Japan, Europe)" "$raw (Europe, Australia)" "$raw (USA, Australia)" "$name (USA)" "$name (Europe)" "$name (World)" "$name (Japan)"; do
 			lr_try "$sysname" "$cand" && { found=1; break; }
@@ -344,6 +387,7 @@ while IFS= read -r f; do
 	fi
 
 	if [ "$SOURCE" = launchbox ]; then
+		[ -n "$(lb_system "$d")" ] || { MISSING=$((MISSING + 1)); continue; }
 		img=$(awk -F'\t' -v p="$f" '$1 == p { print $2; exit }' "$TMP.match")
 		ext=$(printf '%s' "${img##*.}" | tr 'A-Z' 'a-z')
 		case "$ext" in png|jpg|jpeg) ;; *) img= ;; esac
