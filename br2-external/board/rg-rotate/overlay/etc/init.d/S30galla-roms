@@ -126,6 +126,10 @@ setup() {
 	# no fixed system folders: drop games anywhere under roms/, at any depth
 	mkdir -p "$MNT/roms" "$MNT/artwork"
 	mkdir -p "$MNT/galla/saves" "$MNT/galla/states" "$MNT/galla/covers" "$MNT/galla/apps"
+	# built-in apps (e.g. Galla Xplorer): copy launchers that are not on the card yet; never overwrites a user edit
+	for a in /usr/share/galla/apps/*.sh; do
+		[ -f "$a" ] && [ ! -e "$MNT/galla/apps/${a##*/}" ] && cp "$a" "$MNT/galla/apps/"
+	done
 	# BIOS files get their own folder next to roms/. Older builds kept them in galla/system: move them over.
 	mkdir -p "$MNT/bios"
 	if [ -d "$MNT/galla/system" ]; then
