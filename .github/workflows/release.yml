@@ -230,6 +230,10 @@ jobs:
           cp "$(find out/images -name 'ums512-rg-rotate.dtb' | head -n1)" release-assets/ums512-rg-rotate.dtb
           cp out/images/rootfs.squashfs release-assets/rootfs.squashfs
 
+          # Payload for the on-device updater (Configuration > Check for updates, or ROMS:/update/update.tar).
+          # The asset must be named exactly update.tar: galla-update looks it up by that name.
+          bash scripts/make-update.sh out/images release-assets/update.tar "$GALLA_VERSION"
+
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           ls -lh release-assets
 
@@ -298,7 +302,7 @@ jobs:
           |---|---|---|
           | Anbernic RG Rotate | [GallaOS-rg-rotate-${RELEASE_TAG}.img.gz](${base}/GallaOS-rg-rotate-${RELEASE_TAG}.img.gz) | Fresh install: full SD card image |
 
-          Also attached: \`Image\`, \`ums512-rg-rotate.dtb\`, \`rootfs.squashfs\` and [SHA256SUMS](${base}/SHA256SUMS).
+          Also attached: [update.tar](${base}/update.tar) (for updating an existing card, see below), \`Image\`, \`ums512-rg-rotate.dtb\`, \`rootfs.squashfs\` and [SHA256SUMS](${base}/SHA256SUMS).
 
           ## Fresh install
 
@@ -311,9 +315,10 @@ jobs:
 
           ## Updating an existing card
 
-          2. Reboot. The update is checksummed, validated and applied atomically.
+          1. **Over Wi-Fi:** connect in **Configuration > Connectivity**, then pick **Configuration > Check for updates**. The device downloads \`update.tar\` from the latest release and reboots into the update.
+          2. **From a PC:** copy \`update.tar\` to \`ROMS:/update/update.tar\` on the card and boot the device. The update is checksummed and validated before anything is written.
 
-          Updates replace only the kernel/OS and DTB. They do not touch the \`uboot\` partition or your ROMS files.
+          Updates replace the kernel, DTB and the OS (\`GALLASYS\`). They do not touch the \`uboot\` partition or your ROMS files. Keep the device charged (25%+ or plugged in) and do not power it off while the progress bar is showing.
 
           ## Build information
 
