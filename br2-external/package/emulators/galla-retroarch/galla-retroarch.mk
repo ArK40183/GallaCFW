@@ -44,6 +44,10 @@ define GALLA_RETROARCH_NONBLOCK_STDIN
 endef
 GALLA_RETROARCH_PRE_CONFIGURE_HOOKS += GALLA_RETROARCH_NONBLOCK_STDIN
 
+# GLES3 support in the gl driver. Hardware-rendered cores (Mupen64Plus-Next, Flycast) request RETRO_HW_CONTEXT_OPENGLES3.
+# Without HAVE_OPENGLES3 gl2.c is compiled as a plain GLES2 driver: it still hands out an ES 3.x context, but its shader
+# chain / hw-render framebuffer handling (render target formats, VAO state) is the GLES2 one, so GLSL shaders did not
+# show on those cores while software cores (Game Boy, SNES ...) were fine.
 define GALLA_RETROARCH_CONFIGURE_CMDS
 	cd $(@D) && $(TARGET_CONFIGURE_OPTS) \
 		$(GALLA_RETROARCH_PKG_CONFIG_ENV) \
@@ -54,7 +58,7 @@ define GALLA_RETROARCH_CONFIGURE_CMDS
 		LDFLAGS="$(GALLA_RETROARCH_LDFLAGS)" \
 		./configure \
 		--prefix=/usr \
-		--enable-kms --enable-egl --enable-opengles \
+		--enable-kms --enable-egl --enable-opengles --enable-opengles3 --enable-opengles3_1 \
 		--enable-alsa --enable-udev --enable-zlib \
 		--disable-x11 --disable-wayland --disable-vulkan \
 		--disable-pulse --disable-oss --disable-jack \
