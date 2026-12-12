@@ -47,7 +47,7 @@ The frontend calls `/usr/bin/galla-bluetooth`; the system-side service and BlueZ
 
 ## Play time
 
-**Information > Activity Tracker** shows each game's play count and total play time. Time is recorded in `ROMS:/galla/playtime` when you exit a game; sessions under 10 seconds are ignored, and a session ended by powering off from inside the game is not counted.
+**Information > Activity Tracker** shows each game's play count and total play time, with the total for all games on the first row. Time is recorded in `ROMS:/galla/playtime` when you exit a game; sessions under 10 seconds are ignored, and a session ended by powering off from inside the game is not counted.
 
 ## Scraper (artwork)
 
