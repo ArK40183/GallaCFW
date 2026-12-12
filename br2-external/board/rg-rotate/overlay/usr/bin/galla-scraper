@@ -1,12 +1,17 @@
 #!/bin/sh
-# galla-scraper: fetch box artwork from SteamGridDB for the games on the card.
+# galla-scraper: fetch box artwork for the games on the card, from SteamGridDB or the libretro thumbnail server.
 #
 #   galla-scraper run      scrape every game of the selected systems (runs in the foreground; the launcher starts it
 #                          in the background and stops it with SIGTERM)
 #   galla-scraper status   print the progress line (what the launcher shows on Configuration > Scraper)
 #
-# Settings live in ROMS:/galla/scraper.cfg, written by the launcher (key=..., systems=gb gba ...; no "systems" line,
-# or an empty one, means every system). Optional extra lines you can add by hand:
+# Settings live in ROMS:/galla/scraper.cfg, written by the launcher (source=sgdb|libretro, key=..., systems=gb gba ...;
+# no "systems" line, or an empty one, means every system). Sources:
+#   sgdb      SteamGridDB (needs the API key). Searches by game name, takes the best-scored grid.
+#   libretro  thumbnails.libretro.com: no key, no account. Flat 2D box art, found by exact (No-Intro) file name, so the
+#             ROM's own name, then its cleaned name with a region tag (USA, Europe, World, Japan ...) are tried.
+#             Systems without a libretro folder (arcade, PICO-8 ...) are skipped.
+# Optional extra lines you can add by hand (SteamGridDB only, except overwrite):
 #   styles=alternate,material      SteamGridDB style filter (comma separated)
 #   dimensions=600x900,512x512     SteamGridDB size filter (comma separated)
 #   overwrite=1                    replace artwork that already exists (default: games that have art are skipped)
@@ -44,8 +49,10 @@ fi
 [ "$1" = run ] || { echo "usage: galla-scraper run|status" >&2; exit 2; }
 
 mkdir -p "$RUN" "$ARTDIR"
+SOURCE=$(cfg source); [ "$SOURCE" = libretro ] || SOURCE=sgdb
 KEY=$(cfg key)
-[ -n "$KEY" ] || { status nokey; exit 2; }
+if [ "$SOURCE" = sgdb ] && [ -z "$KEY" ]; then status nokey; exit 2; fi
+LRURL=https://thumbnails.libretro.com
 
 # curl wrapper: prints the HTTP status on the last line, body in $TMP.json
 api() {   # api <path-and-query>
@@ -64,6 +71,45 @@ clean_name() {
 # the launcher's own name for a game (Select > Rename), if the user set one
 ovr_name() { [ -r "$OVR" ] && awk -F'\t' -v p="$1" '$1 == p && $2 != "" { print $2; exit }' "$OVR"; }
 
+# libretro thumbnail folder of a system (empty = none)
+lr_system() {
+	case "$1" in
+		ngpc) echo "SNK - Neo Geo Pocket Color" ;;
+		ngp) echo "SNK - Neo Geo Pocket" ;;
+		gbc) echo "Nintendo - Game Boy Color" ;;
+		gb) echo "Nintendo - Game Boy" ;;
+		gba) echo "Nintendo - Game Boy Advance" ;;
+		md) echo "Sega - Mega Drive - Genesis" ;;
+		sms) echo "Sega - Master System - Mark III" ;;
+		gg) echo "Sega - Game Gear" ;;
+		sg) echo "Sega - SG-1000" ;;
+		segacd) echo "Sega - Mega-CD - Sega CD" ;;
+		wsc) echo "Bandai - WonderSwan Color" ;;
+		ws) echo "Bandai - WonderSwan" ;;
+		nes) echo "Nintendo - Nintendo Entertainment System" ;;
+		fds) echo "Nintendo - Family Computer Disk System" ;;
+		snes) echo "Nintendo - Super Nintendo Entertainment System" ;;
+		pce) echo "NEC - PC Engine - TurboGrafx 16" ;;
+		pcecd) echo "NEC - PC Engine CD - TurboGrafx-CD" ;;
+		atari2600) echo "Atari - 2600" ;;
+		psx) echo "Sony - PlayStation" ;;
+		saturn) echo "Sega - Saturn" ;;
+		n64) echo "Nintendo - Nintendo 64" ;;
+		dreamcast) echo "Sega - Dreamcast" ;;
+	esac
+}
+
+# the name without the extension and tags, but with "Title, The" left alone (that is how No-Intro names are written)
+raw_name() { printf '%s' "$1" | tr '_' ' ' | sed -e 's/\.[A-Za-z0-9]\{1,4\}$//' -e 's/([^)]*)//g' -e 's/\[[^]]*\]//g' -e 's/  */ /g' -e 's/^ //' -e 's/ $//'; }
+
+# try one libretro file name; on success the image is in $TMP.img
+lr_try() {   # lr_try <system folder> <name without .png>
+	n=$(printf '%s' "$2" | tr '&*/:`<>?\\|"' '_')
+	rm -f "$TMP.img"
+	curl -sfL --connect-timeout 10 --max-time 60 -o "$TMP.img" "$LRURL/$(uri "$1")/Named_Boxarts/$(uri "$n").png" 2>/dev/null || return 1
+	[ -s "$TMP.img" ] && [ "$(head -c 4 "$TMP.img" | od -An -tx1 | tr -d ' \n')" = 89504e47 ]
+}
+
 has_art() { for e in png jpg jpeg; do [ -s "$ARTDIR$1.$e" ] && return 0; done; return 1; }
 
 # ---- 1. which systems, and which ROM files belong to them
@@ -75,6 +121,7 @@ while IFS='|' read -r dir name tag core exts; do
 		case " $SELECTED " in *" $dir "*) ;; *) continue ;; esac
 	fi
 	[ -d "$ROMDIR/$dir" ] || continue
+	[ "$SOURCE" = libretro ] && [ -z "$(lr_system "$dir")" ] && continue
 	find "$ROMDIR/$dir" -type f 2>/dev/null | while IFS= read -r f; do
 		ext=".$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"
 		case " $exts " in *" $ext "*) ;; *) continue ;; esac
@@ -97,12 +144,17 @@ DONE=0; SAVED=0; MISSING=0; FAILS=0
 
 # ---- 2. check the key and the connection before touching anything
 status running 0 "$TOTAL" 0 0 "Connecting"
-code=$(api "/search/autocomplete/mario")
-case "$code" in
-	401|403) status badkey 0 "$TOTAL" 0 0; exit 3 ;;
-	200) ;;
-	*) status nonet 0 "$TOTAL" 0 0; exit 5 ;;
-esac
+if [ "$SOURCE" = libretro ]; then
+	code=$(curl -sI --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' "$LRURL/" 2>/dev/null)
+	[ "$code" != 000 ] && [ -n "$code" ] || { status nonet 0 "$TOTAL" 0 0; exit 5; }
+else
+	code=$(api "/search/autocomplete/mario")
+	case "$code" in
+		401|403) status badkey 0 "$TOTAL" 0 0; exit 3 ;;
+		200) ;;
+		*) status nonet 0 "$TOTAL" 0 0; exit 5 ;;
+	esac
+fi
 
 # ---- 3. one game at a time
 while IFS= read -r f; do
@@ -113,6 +165,23 @@ while IFS= read -r f; do
 	name=$(ovr_name "$f"); [ -n "$name" ] || name=$(clean_name "$base")
 	[ -n "$name" ] || { MISSING=$((MISSING + 1)); continue; }
 	status running "$DONE" "$TOTAL" "$SAVED" "$MISSING" "$name"
+
+	if [ "$SOURCE" = libretro ]; then
+		d=${rel#/}; d=${d%%/*}; sysname=$(lr_system "$d")
+		stem=${base%.*}; raw=$(raw_name "$base"); found=0
+		for cand in "$stem" "$raw (USA)" "$raw (Europe)" "$raw (World)" "$raw (Japan)" "$raw (USA, Europe)" "$raw (Japan, USA)" "$raw (Japan, Europe)" "$raw (Europe, Australia)" "$raw (USA, Australia)" "$name (USA)" "$name (Europe)" "$name (World)" "$name (Japan)"; do
+			lr_try "$sysname" "$cand" && { found=1; break; }
+		done
+		if [ "$found" = 1 ]; then
+			out="$ARTDIR$rel.png"
+			mkdir -p "${out%/*}"
+			rm -f "$ARTDIR$rel.png" "$ARTDIR$rel.jpg" "$ARTDIR$rel.jpeg"
+			mv -f "$TMP.img" "$out" && SAVED=$((SAVED + 1)) || MISSING=$((MISSING + 1))
+		else
+			rm -f "$TMP.img"; MISSING=$((MISSING + 1))
+		fi
+		continue
+	fi
 
 	# find the game
 	code=$(api "/search/autocomplete/$(uri "$name")")
