@@ -235,20 +235,20 @@ GMEOF
 		# Shader from Settings > Customisation (ROMS:/galla/shader = a shader name, "none" = pass-through). Every shader found in
 		# /usr/share/galla/shaders (built in) and ROMS:/galla/shaders (the SD card, wins on a name clash) is gathered into
 		# /run/galla/shaders, which is also what the in-game menu's Shader item cycles through (RetroArch's SHADER_NEXT).
-		# A bare .glsl with no .glslp next to it gets a single-pass preset generated, so dropping in a .glsl is enough.
+		# Only .glsl files go in that folder, so no list shows .glslp presets. The one preset RetroArch is started with is
+		# generated elsewhere (/run/galla/presets).
 		shdir=/run/galla/shaders
-		rm -rf "$shdir"; mkdir -p "$shdir"
+		predir=/run/galla/presets
+		rm -rf "$shdir" "$predir"; mkdir -p "$shdir" "$predir"
 		for d in /usr/share/galla/shaders /mnt/ROMS/galla/shaders; do
-			[ -d "$d" ] && cp -R "$d"/. "$shdir"/ 2>/dev/null
-		done
-		for f in "$shdir"/*.glsl; do
-			[ -f "$f" ] || continue
-			b="${f##*/}"; b="${b%.glsl}"
-			[ -e "$shdir/$b.glslp" ] || printf 'shaders = 1\nshader0 = %s.glsl\nfilter_linear0 = false\nscale_type0 = viewport\n' "$b" >"$shdir/$b.glslp"
+			for f in "$d"/*.glsl; do
+				[ -f "$f" ] && cp "$f" "$shdir"/
+			done
 		done
 		shader=none; [ -f /mnt/ROMS/galla/shader ] && read -r shader < /mnt/ROMS/galla/shader
 		case "$shader" in ''|.*|*[!A-Za-z0-9._-]*) shader=none ;; esac
-		[ -f "$shdir/$shader.glslp" ] || shader=none
+		[ -f "$shdir/$shader.glsl" ] || shader=none
+		printf 'shaders = 1\nshader0 = ../shaders/%s.glsl\nfilter_linear0 = false\nscale_type0 = viewport\n' "$shader" >"$predir/$shader.glslp"
 		# RetroArch keeps the first occurrence of a key, so make sure nothing earlier in the file sets these
 		sed -i -e '/^video_shader_enable[ =]/d' -e '/^video_shader_dir[ =]/d' -e '/^video_shader[ =]/d' "$cfg"
 		# "none" = no shader pass at all (a pass-through preset would still cost an extra render pass every frame). The dir and
@@ -264,7 +264,7 @@ GMEOF
 		cat >>"$cfg" <<SHEOF
 video_shader_enable = "$shon"
 video_shader_dir = "$shdir"
-video_shader = "$shdir/$shader.glslp"
+video_shader = "$predir/$shader.glslp"
 SHEOF
 		# Sega Saturn (Yabause) profile. The core is a software renderer with an SH2 interpreter (it has no dynarec on
 		# aarch64), so it is the most CPU-bound system here and its frame time swings a lot between scenes.
