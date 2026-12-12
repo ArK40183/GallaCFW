@@ -131,6 +131,10 @@ setup() {
 			cp -f "$BOOT/galla/dolphin.sqfs" "$MNT/galla/dolphin.sqfs.new" || { status "error: Dolphin migration failed"; return 0; }
 			mv -f "$MNT/galla/dolphin.sqfs.new" "$MNT/galla/dolphin.sqfs"
 		fi
+		if [ -f "$BOOT/galla/keisho.sqfs" ]; then
+			cp -f "$BOOT/galla/keisho.sqfs" "$MNT/galla/keisho.sqfs.new" || { status "error: Keisho migration failed"; return 0; }
+			mv -f "$MNT/galla/keisho.sqfs.new" "$MNT/galla/keisho.sqfs"
+		fi
 		if [ -d "$BOOT/galla/runtime" ]; then
 			mkdir -p "$MNT/galla/runtime/bin" "$MNT/galla/config" || { status "error: runtime migration setup failed"; return 0; }
 			[ ! -f "$BOOT/galla/runtime/bin/retroarch" ] || cp -f "$BOOT/galla/runtime/bin/retroarch" "$MNT/galla/runtime/bin/retroarch.new" || { status "error: RetroArch migration failed"; return 0; }

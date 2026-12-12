@@ -52,6 +52,15 @@ define GALLA_OFFLOAD_DOLPHIN
 endef
 TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_DOLPHIN
 
+# Keisho (Sega Model 1/2/3): binary + data packed into $(BINARIES_DIR)/galla/keisho.sqfs and removed from the initramfs.
+# make-sdcard.sh stages keisho.sqfs for ROMS:/galla/keisho.sqfs. MUST stay after GALLA_OFFLOAD_DOLPHIN: that hook keeps
+# the shared libraries that programs left in the initramfs (here: Keisho) still need, so Keisho has to be in there still.
+define GALLA_OFFLOAD_KEISHO
+	BINARIES_DIR="$(BINARIES_DIR)" READELF="$(TARGET_READELF)" MKSQUASHFS="$(HOST_DIR)/bin/mksquashfs" \
+		sh $(GALLA_BOARD_DIR)/offload-keisho.sh "$(TARGET_DIR)"
+endef
+TARGET_FINALIZE_HOOKS += GALLA_OFFLOAD_KEISHO
+
 # RetroArch executable and emulator catalogs/config are shipped on ROMS:/galla/runtime.
 define GALLA_OFFLOAD_RUNTIME
 	BINARIES_DIR="$(BINARIES_DIR)" sh $(GALLA_BOARD_DIR)/offload-runtime.sh "$(TARGET_DIR)"

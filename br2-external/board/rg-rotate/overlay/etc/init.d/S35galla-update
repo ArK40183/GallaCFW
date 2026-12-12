@@ -2,8 +2,9 @@
 # Applies ROMS:/update/update.tar at boot (runs after S30galla-roms mounted ROMS).
 #
 # update.tar (made by CI / scripts/make-update.sh) holds exactly:
-#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]  [runtime.tar]
+#   Image  ums512-rg-rotate.dtb  VERSION  SHA256SUMS  [cores.tar]  [dolphin.sqfs]  [keisho.sqfs]  [runtime.tar]
 # dolphin.sqfs (optional) is the Triforce add-on; it replaces ROMS:/galla/dolphin.sqfs.
+# keisho.sqfs (optional) is Keisho (Sega Model 1/2/3); it replaces ROMS:/galla/keisho.sqfs.
 # cores.tar (optional) holds all offloaded libretro cores; they replace ROMS:/galla/cores.
 # Image and DTB are replaced on the GALLA boot partition. The tar is validated first and the boot files are swapped in with
 # copy-then-rename, so a bad tar or a failed copy leaves the old system intact.
@@ -50,7 +51,7 @@ cleanup() {
 	if mountpoint -q "$BOOT"; then
 		rm -f "$BOOT/Image.new" "$BOOT/$DTB.new" 2>/dev/null
 		rm -rf "$ROMS/galla/cores.new" "$ROMS/galla/cores.old" 2>/dev/null
-		rm -f "$ROMS/galla/dolphin.sqfs.new" 2>/dev/null
+		rm -f "$ROMS/galla/dolphin.sqfs.new" "$ROMS/galla/keisho.sqfs.new" 2>/dev/null
 	fi
 	if [ "$BOOT_PRE" = 1 ]; then
 		sync
@@ -111,7 +112,7 @@ run() {
 	if grep -qv '^-' "$UPD/.list"; then rm -f "$UPD/.list"; fail "tar has non-regular entries"; fi
 	sed 's/.* //; s#^\./##' "$UPD/.list" > "$UPD/.names"
 	rm -f "$UPD/.list"
-	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs|runtime\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
+	if grep -qvxE "Image|$DTB|VERSION|SHA256SUMS|cores\.tar|dolphin\.sqfs|keisho\.sqfs|runtime\.tar" "$UPD/.names"; then rm -f "$UPD/.names"; fail "tar has unexpected files"; fi
 	for f in Image "$DTB" SHA256SUMS; do
 		grep -qx "$f" "$UPD/.names" || { rm -f "$UPD/.names"; fail "tar is missing $f"; }
 	done
@@ -157,6 +158,13 @@ run() {
 		[ "$(dd if="$STAGE/dolphin.sqfs" bs=4 count=1 2>/dev/null)" = "hsqs" ] || fail "dolphin.sqfs is not a squashfs image"
 		dolphin_b="$(wc -c < "$STAGE/dolphin.sqfs")"
 	fi
+	# optional keisho.sqfs: same checks
+	keisho_b=0
+	if [ -f "$STAGE/keisho.sqfs" ]; then
+		grep -q ' keisho\.sqfs$' "$STAGE/SHA256SUMS" || fail "SHA256SUMS does not cover keisho.sqfs"
+		[ "$(dd if="$STAGE/keisho.sqfs" bs=4 count=1 2>/dev/null)" = "hsqs" ] || fail "keisho.sqfs is not a squashfs image"
+		keisho_b="$(wc -c < "$STAGE/keisho.sqfs")"
+	fi
 	bar 40
 
 	if [ "$BOOT_PRE" = 1 ]; then
@@ -172,7 +180,7 @@ run() {
 	have="$(df -k "$BOOT" | awk 'NR==2 {print $4}')"
 	[ -n "$have" ] && [ "$have" -ge "$need" ] || fail "not enough room on boot partition (${have:-?} KB free, need $need KB)"
 	mkdir -p "$ROMS/galla" || fail "cannot access ROMS:/galla"
-	roms_need=$(( (cores_b + dolphin_b + runtime_b) / 1024 + 2048 ))
+	roms_need=$(( (cores_b + dolphin_b + keisho_b + runtime_b) / 1024 + 2048 ))
 	roms_have="$(df -k "$ROMS" | awk 'NR==2 {print $4}')"
 	[ -n "$roms_have" ] && [ "$roms_have" -ge "$roms_need" ] || fail "not enough room on ROMS partition (${roms_have:-?} KB free, need $roms_need KB)"
 
@@ -208,6 +216,17 @@ run() {
 		fi
 	fi
 
+	# Keisho goes in beside the old one the same way
+	if [ -f "$STAGE/keisho.sqfs" ]; then
+		cp "$STAGE/keisho.sqfs" "$ROMS/galla/keisho.sqfs.new" || { rm -f "$ROMS/galla/keisho.sqfs.new" "$ROMS/galla/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"; fail "copy of keisho.sqfs failed (ROMS partition full?)"; }
+		sync
+		echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+		if [ "$(sum_of "$ROMS/galla/keisho.sqfs.new")" != "$(sum_of "$STAGE/keisho.sqfs")" ]; then
+			rm -f "$ROMS/galla/keisho.sqfs.new" "$ROMS/galla/dolphin.sqfs.new" "$BOOT/Image.new" "$BOOT/$DTB.new"
+			fail "verification of keisho.sqfs failed"
+		fi
+	fi
+
 	mv -f "$BOOT/$DTB.new" "$BOOT/$DTB" && sync &&
 	mv -f "$BOOT/Image.new" "$BOOT/Image" && sync || fail "could not put new files in place"
 
@@ -222,6 +241,11 @@ run() {
 	if [ -f "$ROMS/galla/dolphin.sqfs.new" ]; then
 		umount /opt/dolphin 2>/dev/null
 		mv -f "$ROMS/galla/dolphin.sqfs.new" "$ROMS/galla/dolphin.sqfs" && sync || fail "could not put new dolphin.sqfs in place"
+	fi
+
+	if [ -f "$ROMS/galla/keisho.sqfs.new" ]; then
+		umount /opt/keisho 2>/dev/null
+		mv -f "$ROMS/galla/keisho.sqfs.new" "$ROMS/galla/keisho.sqfs" && sync || fail "could not put new keisho.sqfs in place"
 	fi
 
 	if [ -f "$STAGE/runtime.tar" ]; then

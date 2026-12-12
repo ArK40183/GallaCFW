@@ -40,6 +40,11 @@ if [ -f "$IMAGES/galla/dolphin.sqfs" ]; then
 	cp "$IMAGES/galla/dolphin.sqfs" "$tmp/dolphin.sqfs"
 	members="$members dolphin.sqfs"
 fi
+# Keisho (Sega Model 1/2/3, offload-keisho.sh): same treatment, replaces ROMS:/galla/keisho.sqfs.
+if [ -f "$IMAGES/galla/keisho.sqfs" ]; then
+	cp "$IMAGES/galla/keisho.sqfs" "$tmp/keisho.sqfs"
+	members="$members keisho.sqfs"
+fi
 (cd "$tmp" && sha256sum $members > SHA256SUMS)
 
 # plain ustar, root-owned, fixed member order (SHA256SUMS last)

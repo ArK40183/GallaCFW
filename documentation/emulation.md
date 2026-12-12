@@ -52,7 +52,7 @@ Triforce arcade games run in standalone **Dolphin** (mainline 2609b, which carri
 
 Sega Model 1, 2 and 3 arcade games run in standalone **[Keisho](https://github.com/Keisho-Emu/Keisho)** (pinned to v0.9.64 in `package/emulators/standalone/galla-keisho`).
 
-- Keisho draws through SDL3's KMS/DRM backend, so it needs no compositor. It is built with the software and OpenGL ES 3.1 renderers (no Vulkan: Panfrost has none) and stays in the initramfs; its data folder is `/usr/share/keisho`.
+- Keisho draws through SDL3's KMS/DRM backend, so it needs no compositor. It is built with the software and OpenGL ES 3.1 renderers (no Vulkan: Panfrost has none) and is not in the initramfs: `board/rg-rotate/offload-keisho.sh` packs the binary and its data folder into `keisho.sqfs` (staged for `ROMS:/galla/keisho.sqfs`, loop-mounted at `/opt/keisho` by `galla-keisho`).
 - **Software renderer is the default** (the Mali-G52 only has GLES, and Keisho's README recommends software without a strong GPU). Change it in Keisho's menu, or with `--graphics-backend` in `ROMS:/galla/keisho-args`.
 - Games are MAME-style `.zip` sets in `ROMS:/roms/model1/`, `model2/` and `model3/`. Keisho identifies them by CRC32, so one launcher script (`galla-keisho`) serves all three. Parent sets and BIOS zips go in the same folder as the game. Model 1 and 3 fall back to the Model 2 folder when theirs is empty.
 - Everything Keisho saves (`keisho.ini`, NVRAM, save states, screenshots, textures) is in `ROMS:/galla/keisho/`. The log of the last run is `ROMS:/galla/keisho-last.log`.

@@ -9,12 +9,16 @@
 # Menu + Select quits the game (galla-quitwatch); Keisho's own Guide (= Menu) + Start also quits. Log of the last run:
 # ROMS:/galla/keisho-last.log.
 #
+# Keisho itself is not in the initramfs: it lives in ROMS:/galla/keisho.sqfs, loop-mounted at /opt/keisho.
+#
 # Optional files on the card (all in ROMS:/galla/):
 #   keisho-args               one line of extra Keisho command-line options, e.g. "--graphics-backend opengl --render-scale 2"
 #   sdl-gamecontrollerdb.txt  SDL gamepad mappings, only needed if Keisho does not recognise the pad on its own
 #   env.sh                    shared with the other emulators (see README)
 export HOME=/root
-K=/usr/share/keisho            # Keisho's working directory: data/games.xml and shaders/ live under it
+KB=/opt/keisho                 # mount point of ROMS:/galla/keisho.sqfs
+KBIN=$KB/bin/keisho
+K=$KB/share/keisho             # Keisho's working directory: data/games.xml and shaders/ live under it
 ROMS=/mnt/ROMS
 U=$ROMS/galla/keisho
 LOG=/run/galla/keisho.log
@@ -28,7 +32,16 @@ rom="$1"
 fin() { cp "$LOG" "$ROMS/galla/keisho-last.log" 2>/dev/null; }
 die() { echo "$*" >>"$LOG"; fin; sleep 4; exit 1; }
 
-[ -x /usr/bin/keisho ] || die "Keisho is not part of this build"
+# --- the Keisho bundle
+if [ ! -x "$KBIN" ]; then
+	mkdir -p "$KB"
+	[ -f "$ROMS/galla/keisho.sqfs" ] && mount -t squashfs -o loop,ro "$ROMS/galla/keisho.sqfs" "$KB" 2>>"$LOG"
+fi
+if [ ! -x "$KBIN" ]; then
+	{ echo "GALLA mounted: $(mountpoint -q /mnt/GALLA && echo yes || echo no); ROMS mounted: $(mountpoint -q "$ROMS" && echo yes || echo no)"
+	  ls -l "$ROMS/galla/keisho.sqfs" 2>&1; } >>"$LOG"
+	die "Sega Model 1/2/3 needs ROMS:/galla/keisho.sqfs"
+fi
 [ -d "$K" ] || die "$K is missing (Keisho's data folder)"
 [ "$setup" = 1 ] || [ -f "$rom" ] || die "game not found: $rom"
 
@@ -143,11 +156,11 @@ run_once() {   # <mesa choice>
 	if [ "$setup" = 1 ]; then
 		# no game: Keisho opens its picker. $extra is left unquoted on purpose (it is several options).
 		# shellcheck disable=SC2086
-		env $ov $PIN /usr/bin/keisho --config "$U" --fullscreen \
+		env $ov $PIN "$KBIN" --config "$U" --fullscreen \
 			--model1-rom-dir "$m1" --model2-rom-dir "$m2" --model3-rom-dir "$m3" --nvram "$U/nvram/other" $extra >>"$LOG" 2>&1 &
 	else
 		# shellcheck disable=SC2086
-		env $ov $PIN /usr/bin/keisho --config "$U" --fullscreen \
+		env $ov $PIN "$KBIN" --config "$U" --fullscreen \
 			--model1-rom-dir "$m1" --model2-rom-dir "$m2" --model3-rom-dir "$m3" --nvram "$U/nvram/$model" $extra "$rom" >>"$LOG" 2>&1 &
 	fi
 	kp=$!

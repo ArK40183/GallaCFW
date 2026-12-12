@@ -232,6 +232,8 @@ jobs:
           cp out/images/rootfs.cpio.gz release-assets/rootfs.cpio.gz
           # Triforce add-on, also usable on its own: drop on the card as ROMS:/galla/dolphin.sqfs
           [ -f out/images/galla/dolphin.sqfs ] && cp out/images/galla/dolphin.sqfs release-assets/dolphin.sqfs
+          # Keisho (Sega Model 1/2/3) add-on: drop on the card as ROMS:/galla/keisho.sqfs
+          [ -f out/images/galla/keisho.sqfs ] && cp out/images/galla/keisho.sqfs release-assets/keisho.sqfs
 
           (cd release-assets && sha256sum -- * > SHA256SUMS)
           ls -lh release-assets

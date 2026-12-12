@@ -11,8 +11,9 @@
 #  - glslc runs on the build host (compiles and lints the shaders). It is installed
 #    by the native/CI host-dependency setup, not as a Buildroot target package.
 #  - m68kmake (68000 opcode table generator) is built for the host by Keisho's own CMake, nothing to do here.
-#  - Keisho stays in the initramfs (galla-keisho runs /usr/bin/keisho with /usr/share/keisho as its working directory:
-#    data/games.xml and shaders/ live there). It is small next to Dolphin, so there is no offload step.
+#  - Keisho is installed to /usr/bin/keisho and /usr/share/keisho (its working directory: data/games.xml and shaders/),
+#    but board/rg-rotate/offload-keisho.sh moves both into keisho.sqfs before the initramfs is built. At run time
+#    galla-keisho loop-mounts ROMS:/galla/keisho.sqfs at /opt/keisho.
 GALLA_KEISHO_VERSION = v0.9.64
 GALLA_KEISHO_SITE = https://github.com/Keisho-Emu/Keisho.git
 GALLA_KEISHO_SITE_METHOD = git
