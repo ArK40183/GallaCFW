@@ -21,6 +21,9 @@ Kernel: [`beebono/linux-mainline-sprd`](https://github.com/beebono/linux-mainlin
 - **Safe updates without reflashing:** **Configuration > Check for updates** downloads the latest release over Wi-Fi, or drop `update.tar` into `ROMS:/update/` and reboot ([Updating](#updating)).
 - **Hackable from a PC:** boot logo, `retroarch-user.cfg`, `env.sh`, launcher scripts in `galla/apps`, and a `retroarch-last.log` that explains slow games.
 
+# Join the Discord!
+By joining our [Discord Server](https://discord.gg/PmQeRvpGa), you can help grow our community as well as chat with us, get support and much more.
+
 ## Documentation
 
 - [Overview and features](docs/overview.md)
