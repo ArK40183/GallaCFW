@@ -1,16 +1,19 @@
 #!/bin/sh
-# galla-scraper: fetch box artwork for the games on the card, from SteamGridDB or the libretro thumbnail server.
+# galla-scraper: fetch box artwork for the games on the card, from SteamGridDB, the libretro thumbnail server or the LaunchBox Games Database.
 #
 #   galla-scraper run      scrape every game of the selected systems (runs in the foreground; the launcher starts it
 #                          in the background and stops it with SIGTERM)
 #   galla-scraper status   print the progress line (what the launcher shows on Configuration > Scraper)
 #
-# Settings live in ROMS:/galla/scraper.cfg, written by the launcher (source=sgdb|libretro, key=..., systems=gb gba ...;
+# Settings live in ROMS:/galla/scraper.cfg, written by the launcher (source=sgdb|libretro|launchbox, key=..., systems=gb gba ...;
 # no "systems" line, or an empty one, means every system). Sources:
 #   sgdb      SteamGridDB (needs the API key). Searches by game name, takes the best-scored grid.
 #   libretro  thumbnails.libretro.com: no key, no account. Flat 2D box art, found by exact (No-Intro) file name, so the
 #             ROM's own name, then its cleaned name with a region tag (USA, Europe, World, Japan ...) are tried.
 #             Systems without a libretro folder (arcade, PICO-8 ...) are skipped.
+#   launchbox LaunchBox Games Database: no key. Metadata.zip (about 110 MB) is downloaded and turned into a small index in
+#             ROMS:/galla/launchbox/ (reused for 7 days). Games are matched by name or alternate name; The 3D box is
+#             always preferred; the front cover is used only when a game has no 3D box. Arcade-style short names (sfa2.zip) only match after Select > Rename.
 # Optional extra lines you can add by hand (SteamGridDB only, except overwrite):
 #   styles=alternate,material      SteamGridDB style filter (comma separated)
 #   dimensions=600x900,512x512     SteamGridDB size filter (comma separated)
@@ -20,8 +23,8 @@
 # own extension kept (roms/gb/x/mario.gb -> artwork/gb/x/mario.gb.png). Games that already have artwork are skipped.
 #
 # Status line (tab separated):  state  done  total  saved  missing  current-game
-#   state = running | done | stopped | badkey | nokey | nonet
-# Exit codes: 0 finished, 2 no key, 3 key rejected, 5 no connection.
+#   state = running | done | stopped | badkey | nokey | nonet | baddb
+# Exit codes: 0 finished, 2 no key, 3 key rejected, 5 no connection, 6 LaunchBox database unusable (bad file or card full).
 
 ROMS=/mnt/ROMS
 GALLA=$ROMS/galla
@@ -49,10 +52,15 @@ fi
 [ "$1" = run ] || { echo "usage: galla-scraper run|status" >&2; exit 2; }
 
 mkdir -p "$RUN" "$ARTDIR"
-SOURCE=$(cfg source); [ "$SOURCE" = libretro ] || SOURCE=sgdb
+SOURCE=$(cfg source); case "$SOURCE" in libretro|launchbox) ;; *) SOURCE=sgdb ;; esac
 KEY=$(cfg key)
 if [ "$SOURCE" = sgdb ] && [ -z "$KEY" ]; then status nokey; exit 2; fi
 LRURL=https://thumbnails.libretro.com
+LBZIPURL=https://gamesdb.launchbox-app.com/Metadata.zip
+LBIMG=https://images.launchbox-app.com
+LBDIR=$GALLA/launchbox
+LBIDX=$LBDIR/index.tsv
+LBZIP=$LBDIR/Metadata.zip.part
 
 # curl wrapper: prints the HTTP status on the last line, body in $TMP.json
 api() {   # api <path-and-query>
@@ -110,6 +118,137 @@ lr_try() {   # lr_try <system folder> <name without .png>
 	[ -s "$TMP.img" ] && [ "$(head -c 4 "$TMP.img" | od -An -tx1 | tr -d ' \n')" = 89504e47 ]
 }
 
+# LaunchBox platform name(s) of a system, ';' separated, best first (empty = none)
+lb_system() {
+	case "$1" in
+		ngpc) echo "SNK Neo Geo Pocket Color" ;;
+		ngp) echo "SNK Neo Geo Pocket" ;;
+		gbc) echo "Nintendo Game Boy Color" ;;
+		gb) echo "Nintendo Game Boy" ;;
+		gba) echo "Nintendo Game Boy Advance" ;;
+		md) echo "Sega Genesis" ;;
+		sms) echo "Sega Master System" ;;
+		gg) echo "Sega Game Gear" ;;
+		sg) echo "Sega SG-1000" ;;
+		segacd) echo "Sega CD" ;;
+		wsc) echo "WonderSwan Color" ;;
+		ws) echo "WonderSwan" ;;
+		nes) echo "Nintendo Entertainment System" ;;
+		fds) echo "Nintendo Famicom Disk System" ;;
+		snes) echo "Super Nintendo Entertainment System" ;;
+		pce) echo "NEC TurboGrafx-16" ;;
+		pcecd) echo "NEC TurboGrafx-CD" ;;
+		atari2600) echo "Atari 2600" ;;
+		psx) echo "Sony Playstation" ;;
+		pico8) echo "PICO-8" ;;
+		saturn) echo "Sega Saturn" ;;
+		n64) echo "Nintendo 64" ;;
+		dreamcast) echo "Sega Dreamcast" ;;
+		neogeo) echo "SNK Neo Geo AES;SNK Neo Geo MVS;Arcade" ;;
+		triforce) echo "Sega Triforce;Arcade" ;;
+		model1) echo "Sega Model 1;Arcade" ;;
+		model2) echo "Sega Model 2;Arcade" ;;
+		model3) echo "Sega Model 3;Arcade" ;;
+	esac
+}
+
+# Metadata.xml (stdin) -> tab separated: G id platform name | A id altname | I id type region file
+# Fails if the document is cut short.
+lb_index() {
+	awk '
+	function val(s) { sub(/^[^>]*>/, "", s); sub(/<\/[A-Za-z]+>[ \t\r]*$/, "", s); gsub(/\t/, " ", s); return s }
+	/^[ \t]*<(Game|GameImage|GameAlternateName)>[ \t\r]*$/ { id = name = plat = alt = type = reg = file = ""; next }
+	/^[ \t]*<DatabaseID>/    { id = val($0); next }
+	/^[ \t]*<Name>/          { name = val($0); next }
+	/^[ \t]*<Platform>/      { plat = val($0); next }
+	/^[ \t]*<AlternateName>/ { alt = val($0); next }
+	/^[ \t]*<Type>/          { type = val($0); next }
+	/^[ \t]*<Region>/        { reg = val($0); next }
+	/^[ \t]*<FileName>/      { file = val($0); next }
+	/^[ \t]*<\/Game>/              { print "G\t" id "\t" plat "\t" name; next }
+	/^[ \t]*<\/GameAlternateName>/ { print "A\t" id "\t" alt; next }
+	/^[ \t]*<\/GameImage>/         { if (type ~ /Box - (Front|3D)/) print "I\t" id "\t" type "\t" reg "\t" file; next }
+	/<\/LaunchBox>/ { complete = 1 }
+	END { exit !complete }
+	'
+}
+
+# make sure $LBIDX is there and under 7 days old; an old one is still used if it cannot be refreshed
+lb_update() {
+	[ -s "$LBIDX" ] && [ -n "$(find "$LBIDX" -mtime -7 2>/dev/null)" ] && return 0
+	mkdir -p "$LBDIR" || return 6
+	status running 0 "$TOTAL" 0 0 "Downloading database"
+	err=5
+	if curl -sfL --connect-timeout 10 --speed-limit 1000 --speed-time 60 -o "$LBZIP" "$LBZIPURL" 2>/dev/null; then
+		status running 0 "$TOTAL" 0 0 "Reading database"
+		err=6
+		if unzip -p "$LBZIP" Metadata.xml 2>/dev/null | lb_index > "$LBIDX.part" && [ -s "$LBIDX.part" ]; then
+			mv -f "$LBIDX.part" "$LBIDX" && err=0
+		fi
+	elif [ $? = 23 ]; then
+		err=6                                          # curl could not write: card full
+	fi
+	rm -f "$LBZIP" "$LBIDX.part"
+	[ -s "$LBIDX" ] && return 0
+	return $err
+}
+
+# look up every game in $TMP.want (path, platforms, region, name) at once; writes "path<TAB>image file" to $TMP.match
+lb_match() {
+	awk -F'\t' '
+	function key(s) {
+		gsub(/&amp;/, "\\&", s); gsub(/&apos;|&#39;|’/, "", s); gsub(/&quot;|&lt;|&gt;/, " ", s); gsub(/\047/, "", s)
+		gsub(/é|É|è|ê|ë/, "e", s); gsub(/á|à|â|ä/, "a", s); gsub(/ō|Ō|ó|ô|ö/, "o", s); gsub(/ū|Ū|ú|û|ü/, "u", s); gsub(/í|ï|î/, "i", s)
+		s = tolower(s); gsub(/&/, " and ", s); gsub(/[^a-z0-9]+/, " ", s)
+		s = " " s " "; while (sub(/ the /, " ", s)) ; gsub(/ /, "", s)
+		return s
+	}
+	function regrank(have, want) {
+		if (want == "eu") { if (have == "Europe") return 0 }
+		else if (want == "jp") { if (have == "Japan") return 0 }
+		else if (have == "North America" || have == "United States") return 0
+		if (have == "" || have == "World") return 1
+		if (have == "North America") return 2
+		return 3
+	}
+	function typerank(t) {
+		if (t == "Box - 3D") return 0
+		if (t == "Box - Front") return 1
+		if (t == "Box - Front - Reconstructed") return 2
+		if (t == "Fanart - Box - Front") return 3
+		return -1
+	}
+	function hit(plat, name, id, alt,    k, i, c, n, r) {
+		k = plat SUBSEP key(name)
+		if (!(k in want)) return
+		c = split(want[k], n, " ")
+		for (i = 1; i <= c; i++) {
+			r = alt * 100 + prio[n[i], plat]
+			if (!(n[i] in score) || r < score[n[i]]) { score[n[i]] = r; game[n[i]] = id }
+		}
+	}
+	FNR == 1 { pass++ }
+	pass == 1 {
+		path[FNR] = $1; reg[FNR] = $3; count = FNR
+		c = split($2, p, ";"); k = key($4)
+		for (i = 1; i <= c; i++) { prio[FNR, p[i]] = i; used[p[i]] = 1; if (k != "") want[p[i] SUBSEP k] = want[p[i] SUBSEP k] " " FNR }
+		next
+	}
+	pass == 2 { if ($1 == "G" && ($3 in used)) { gp[$2] = $3; hit($3, $4, $2, 0) } next }
+	pass == 3 { if ($1 == "A" && ($2 in gp)) hit(gp[$2], $3, $2, 1); next }
+	pass == 4 {
+		if (!ready) { for (n in game) users[game[n]] = users[game[n]] " " n; ready = 1 }
+		if ($1 != "I" || !($2 in users) || (t = typerank($3)) < 0) next
+		c = split(users[$2], u, " ")
+		for (i = 1; i <= c; i++) {
+			r = t * 10 + regrank($4, reg[u[i]])
+			if (!(u[i] in best) || r < best[u[i]]) { best[u[i]] = r; img[u[i]] = $5 }
+		}
+	}
+	END { for (i = 1; i <= count; i++) print path[i] "\t" img[i] }
+	' "$TMP.want" "$LBIDX" "$LBIDX" "$LBIDX" > "$TMP.match"
+}
+
 has_art() { for e in png jpg jpeg; do [ -s "$ARTDIR$1.$e" ] && return 0; done; return 1; }
 
 # ---- 1. which systems, and which ROM files belong to them
@@ -122,6 +261,7 @@ while IFS='|' read -r dir name tag core exts; do
 	fi
 	[ -d "$ROMDIR/$dir" ] || continue
 	[ "$SOURCE" = libretro ] && [ -z "$(lr_system "$dir")" ] && continue
+	[ "$SOURCE" = launchbox ] && [ -z "$(lb_system "$dir")" ] && continue
 	find "$ROMDIR/$dir" -type f 2>/dev/null | while IFS= read -r f; do
 		ext=".$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"
 		case " $exts " in *" $ext "*) ;; *) continue ;; esac
@@ -137,7 +277,8 @@ GQ="mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false"
 [ -n "$STYLES" ] && GQ="$GQ&styles=$STYLES"
 [ -n "$DIMS" ] && GQ="$GQ&dimensions=$DIMS"
 
-stop() { status stopped "$DONE" "$TOTAL" "$SAVED" "$MISSING"; rm -f "$LIST" "$TMP.json" "$TMP.img"; exit 0; }
+cleanup() { rm -f "$LIST" "$TMP.json" "$TMP.img" "$TMP.want" "$TMP.match" "$LBZIP" "$LBIDX.part"; }
+stop() { status stopped "$DONE" "$TOTAL" "$SAVED" "$MISSING"; cleanup; exit 0; }
 trap stop TERM INT
 
 DONE=0; SAVED=0; MISSING=0; FAILS=0
@@ -147,6 +288,25 @@ status running 0 "$TOTAL" 0 0 "Connecting"
 if [ "$SOURCE" = libretro ]; then
 	code=$(curl -sI --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' "$LRURL/" 2>/dev/null)
 	[ "$code" != 000 ] && [ -n "$code" ] || { status nonet 0 "$TOTAL" 0 0; exit 5; }
+elif [ "$SOURCE" = launchbox ]; then
+	code=$(curl -sI --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' "$LBIMG/" 2>/dev/null)
+	[ "$code" != 000 ] && [ -n "$code" ] || { status nonet 0 "$TOTAL" 0 0; exit 5; }
+	lb_update; rc=$?
+	if [ "$rc" != 0 ]; then
+		if [ "$rc" = 5 ]; then status nonet 0 "$TOTAL" 0 0; else status baddb 0 "$TOTAL" 0 0; fi
+		cleanup; exit "$rc"
+	fi
+	status running 0 "$TOTAL" 0 0 "Matching games"
+	: > "$TMP.want"
+	while IFS= read -r f; do
+		rel=${f#$ROMDIR}; base=${f##*/}; d=${rel#/}; d=${d%%/*}
+		[ "$OVERWRITE" != 1 ] && has_art "$rel" && continue
+		name=$(ovr_name "$f"); [ -n "$name" ] || name=$(clean_name "$base")
+		case "$base" in *"(Europe"*|*"(E)"*) reg=eu ;; *"(Japan)"*|*"(J)"*) reg=jp ;; *) reg=us ;; esac
+		printf '%s\t%s\t%s\t%s\n' "$f" "$(lb_system "$d")" "$reg" "$name" >> "$TMP.want"
+	done < "$LIST"
+	: > "$TMP.match"
+	if [ -s "$TMP.want" ]; then lb_match || { status baddb 0 "$TOTAL" 0 0; cleanup; exit 6; }; fi
 else
 	code=$(api "/search/autocomplete/mario")
 	case "$code" in
@@ -183,6 +343,24 @@ while IFS= read -r f; do
 		continue
 	fi
 
+	if [ "$SOURCE" = launchbox ]; then
+		img=$(awk -F'\t' -v p="$f" '$1 == p { print $2; exit }' "$TMP.match")
+		ext=$(printf '%s' "${img##*.}" | tr 'A-Z' 'a-z')
+		case "$ext" in png|jpg|jpeg) ;; *) img= ;; esac
+		case "$img" in ''|*..*) MISSING=$((MISSING + 1)); continue ;; esac
+		if curl -sfL --connect-timeout 10 --max-time 60 -o "$TMP.img" "$LBIMG/$(printf '%s' "$img" | sed 's/ /%20/g')" 2>/dev/null && [ -s "$TMP.img" ]; then
+			FAILS=0
+			out="$ARTDIR$rel.$ext"
+			mkdir -p "${out%/*}"
+			rm -f "$ARTDIR$rel.png" "$ARTDIR$rel.jpg" "$ARTDIR$rel.jpeg"
+			mv -f "$TMP.img" "$out" && SAVED=$((SAVED + 1)) || MISSING=$((MISSING + 1))
+		else
+			FAILS=$((FAILS + 1)); MISSING=$((MISSING + 1))
+			[ "$FAILS" -ge 3 ] && { status nonet "$DONE" "$TOTAL" "$SAVED" "$MISSING"; cleanup; exit 5; }
+		fi
+		continue
+	fi
+
 	# find the game
 	code=$(api "/search/autocomplete/$(uri "$name")")
 	if [ "$code" = 401 ] || [ "$code" = 403 ]; then status badkey "$DONE" "$TOTAL" "$SAVED" "$MISSING"; exit 3; fi
@@ -214,6 +392,6 @@ while IFS= read -r f; do
 	sleep 0.2 2>/dev/null || true                                           # be gentle with the API
 done < "$LIST"
 
-rm -f "$LIST" "$TMP.json" "$TMP.img"
+cleanup
 status done "$DONE" "$TOTAL" "$SAVED" "$MISSING"
 exit 0
